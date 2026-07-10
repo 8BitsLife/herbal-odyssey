@@ -1,0 +1,10 @@
+{
+  "name": "Virtual Herbal Garden",
+  "short_name": "HerbalGarden",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f3ea",
+  "theme_color": "#2f5d46",
+  "description": "A virtual learning experience for AYUSH medicinal plants.",
+  "icons": []
+}

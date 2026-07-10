@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vidanga — Medicinal Climber</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,400..500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#0a0d07;
+    --brass:#c9a15c;
+    --brass-soft: rgba(201,161,92,0.85);
+    --paper:#efe9db;
+    --paper-dim:#a9a390;
+    --glass: rgba(18,22,14,0.58);
+    --glass-border: rgba(201,161,92,0.25);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--ink);overflow:hidden;font-family:'Manrope',sans-serif;}
+  #scene{position:fixed;inset:0;cursor:grab;touch-action:none;}
+  #scene.dragging{cursor:grabbing;}
+  canvas{display:block;outline:none;}
+
+  #hud-top{
+    position:fixed; top:26px; left:28px; color:var(--paper);
+    user-select:none; pointer-events:none;
+  }
+  .eyebrow{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--brass-soft); margin-bottom:6px; font-weight:600;
+  }
+  h1.title{
+    font-family:'Fraunces', serif; font-weight:500; font-style:italic;
+    font-size:34px; margin:0; color:var(--paper); letter-spacing:.01em;
+  }
+  .sub{
+    font-size:12px; color:var(--paper-dim); margin-top:4px; max-width:260px; line-height:1.5;
+  }
+
+  #hint{
+    position:fixed; bottom:92px; left:50%; transform:translateX(-50%);
+    font-size:12px; color:var(--paper-dim); letter-spacing:.03em;
+    opacity:1; transition:opacity .7s ease; pointer-events:none; user-select:none;
+    text-align:center; white-space:nowrap;
+  }
+  #hint.hidden{opacity:0;}
+
+  #dock{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:6px;
+    background:var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-radius:999px; padding:6px; box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    max-width:92vw; overflow-x:auto;
+  }
+  .divider{width:1px; height:20px; background:var(--glass-border); margin:0 2px; flex:0 0 auto;}
+  button.ctl{
+    font-family:'Manrope',sans-serif; font-size:12px; font-weight:600;
+    color:var(--paper); background:transparent; border:none;
+    padding:9px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;
+    transition:background .2s, color .2s; flex:0 0 auto;
+  }
+  button.ctl:hover{ background:rgba(255,255,255,0.06); }
+  button.ctl.active{ background:var(--brass); color:#241a0c; }
+  .variant-group{ display:flex; background:rgba(0,0,0,0.25); border-radius:999px; padding:2px; flex:0 0 auto;}
+  .variant-group button.ctl{ padding:7px 12px; }
+
+  @media (max-width:560px){
+    h1.title{font-size:26px;}
+    #hud-top{top:18px; left:18px;}
+    .sub{display:none;}
+    #dock{gap:2px;}
+    button.ctl{padding:8px 10px; font-size:11px;}
+  }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div id="hud-top">
+    <div class="eyebrow">वायविडंग · Embelia ribes</div>
+    <h1 class="title">Vidanga</h1>
+    <div class="sub">A scrambling woody climber, densely leaved, with loose clusters of dark purple-black berries along its branches.</div>
+  </div>
+
+  <div id="hint">Drag to rotate · Scroll to zoom</div>
+
+  <div id="dock">
+    <button class="ctl" id="btnAuto">Auto-rotate</button>
+    <button class="ctl active" id="btnBerries">Berries</button>
+    <div class="divider"></div>
+    <div class="variant-group">
+      <button class="ctl active" id="btnMature">Mature</button>
+      <button class="ctl" id="btnFresh">Fresh</button>
+    </div>
+    <div class="divider"></div>
+    <button class="ctl" id="btnDayNight">Night</button>
+    <button class="ctl" id="btnReset">Reset view</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================= SETUP ============================= */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+function skyTexture(top, bottom){
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0,0,0,256);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0,0,8,256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+const NIGHT_SKY = skyTexture('#141c10', '#040503');
+const DAY_SKY   = skyTexture('#c9dfd9', '#efe6c9');
+scene.background = NIGHT_SKY;
+scene.fog = new THREE.Fog(0x05060a, 6, 18);
+
+camera.position.set(3.4, 2.2, 4.4);
+
+/* ============================= LIGHTS ============================= */
+const hemi = new THREE.HemisphereLight(0x8fae7c, 0x1b1408, 0.68);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffd9a6, 1.35);
+key.position.set(2.8, 5.0, 2.2);
+key.castShadow = true;
+key.shadow.mapSize.set(1024,1024);
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 12;
+key.shadow.camera.left = -2.8; key.shadow.camera.right = 2.8;
+key.shadow.camera.top = 3.2; key.shadow.camera.bottom = -1.2;
+key.shadow.bias = -0.0025;
+key.shadow.radius = 4;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7fa3ff, 0.22);
+rim.position.set(-3.0, 2.6, -2.4);
+scene.add(rim);
+
+const fill = new THREE.PointLight(0xffb35c, 0.6, 6, 2);
+fill.position.set(-1.1, 1.0, 1.6);
+scene.add(fill);
+
+const NIGHT_KEY_INT = 1.35, DAY_KEY_INT = 1.75;
+const NIGHT_KEY_COL = 0xffd9a6, DAY_KEY_COL = 0xfff6e2;
+const NIGHT_HEMI = [0x8fae7c, 0x1b1408, 0.68];
+const DAY_HEMI   = [0xbfe0d8, 0x8a7550, 0.95];
+
+/* ============================= TEXTURES ============================= */
+function noiseCanvas(w,h,base,speckle,count,alpha){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = base; ctx.fillRect(0,0,w,h);
+  for(let i=0;i<count;i++){
+    ctx.fillStyle = speckle[Math.floor(Math.random()*speckle.length)];
+    ctx.globalAlpha = alpha*(0.4+Math.random()*0.6);
+    const x=Math.random()*w, y=Math.random()*h, r=1+Math.random()*(w*0.02);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+const soilCanvas = noiseCanvas(256,256,'#231409', ['#3a2414','#160c05','#4a3220','#1c1108'], 900, 0.55);
+const soilTex = new THREE.CanvasTexture(soilCanvas);
+soilTex.wrapS = soilTex.wrapT = THREE.RepeatWrapping; soilTex.repeat.set(3,3);
+
+const potCanvas = noiseCanvas(256,256,'#8a4a2c', ['#a5613b','#733c22','#b3714a','#642f19'], 700, 0.5);
+const potTex = new THREE.CanvasTexture(potCanvas);
+potTex.wrapS = THREE.RepeatWrapping; potTex.wrapT = THREE.ClampToEdgeWrapping; potTex.repeat.set(4,1);
+
+const barkCanvas = noiseCanvas(128,256,'#4a3d2c', ['#3c3122','#5a4a36','#2e2518','#6b5c46'], 550, 0.5);
+const barkTex = new THREE.CanvasTexture(barkCanvas);
+barkTex.wrapS = THREE.RepeatWrapping; barkTex.wrapT = THREE.RepeatWrapping; barkTex.repeat.set(2,4);
+
+/* ============================= GROUND + POT ============================= */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(3.6, 72),
+  new THREE.MeshStandardMaterial({ color:0x2a2116, roughness:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -0.001;
+ground.receiveShadow = true;
+scene.add(ground);
+
+function buildPot(){
+  const pts = [
+    new THREE.Vector2(0.00, 0.00),
+    new THREE.Vector2(0.34, 0.00),
+    new THREE.Vector2(0.38, 0.02),
+    new THREE.Vector2(0.34, 0.11),
+    new THREE.Vector2(0.27, 0.24),
+    new THREE.Vector2(0.265,0.37),
+    new THREE.Vector2(0.30, 0.46),
+    new THREE.Vector2(0.33, 0.48),
+    new THREE.Vector2(0.31, 0.50),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 40);
+  const mat = new THREE.MeshStandardMaterial({ map: potTex, roughness:0.85, metalness:0.02, color:0xffffff });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return mesh;
+}
+const pot = buildPot();
+scene.add(pot);
+
+const soilTop = new THREE.Mesh(
+  new THREE.CircleGeometry(0.285, 40),
+  new THREE.MeshStandardMaterial({ map: soilTex, roughness:1 })
+);
+soilTop.rotation.x = -Math.PI/2;
+soilTop.position.y = 0.485;
+soilTop.receiveShadow = true;
+scene.add(soilTop);
+
+/* ============================= LEAF GEOMETRY ============================= */
+function makeLeafShape(len, wid){
+  // Ovate-lanceolate leaf, smooth margin, pointed tip.
+  const shape = new THREE.Shape();
+  const nSeg = 30;
+  const right = [];
+  for(let i=0;i<=nSeg;i++){
+    const t = i/nSeg;
+    const y = t*len;
+    const r = (wid/2) * Math.sin(Math.PI*Math.pow(t, 0.6)) * (1 - 0.06*t);
+    right.push(new THREE.Vector2(Math.max(r,0), y));
+  }
+  shape.moveTo(0,0);
+  for(const p of right) shape.lineTo(p.x, p.y);
+  for(let i=nSeg;i>=0;i--) shape.lineTo(-right[i].x, right[i].y);
+  shape.lineTo(0,0);
+  return shape;
+}
+
+function makeLeafGeometry(len, wid, thickness){
+  const shape = makeLeafShape(len, wid);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness, bevelEnabled: true, bevelThickness: thickness*0.3,
+    bevelSize: wid*0.025, bevelSegments: 1, steps: 1, curveSegments: 6
+  });
+  geo.translate(0, 0, -thickness/2);
+  const pos = geo.attributes.position;
+  const colors = [];
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const tt = Math.min(1, y/len);
+    const cup = Math.sin(tt*Math.PI*0.55)*len*0.06;
+    pos.setZ(i, z + cup);
+    const midrib = Math.max(0, 1-Math.abs(x)/(wid*0.15))*0.2;
+    const shade = 0.7 + Math.random()*0.13 + midrib;
+    colors.push(shade, shade, shade);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const LEAF_GEO = makeLeafGeometry(0.105, 0.05, 0.0038);
+
+const PALETTES = {
+  mature: { leaf: ['#254520', '#1d3818', '#162b12'] },
+  fresh:  { leaf: ['#3f6b30', '#345c28', '#2a4d20'] },
+};
+
+function buildLeafMaterials(colors){
+  return colors.map(hex => new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(hex),
+    vertexColors: true,
+    roughness: 0.4,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.3,
+    side: THREE.DoubleSide,
+  }));
+}
+
+const BRANCH_MAT = new THREE.MeshStandardMaterial({ map: barkTex, color:0xb9ab8c, roughness:0.85 });
+const PETIOLE_MAT = new THREE.MeshStandardMaterial({ color:0x4d5c2e, roughness:0.6 });
+const PEDICEL_MAT = new THREE.MeshStandardMaterial({ color:0x6b4a3a, roughness:0.6 });
+const BERRY_MAT = new THREE.MeshPhysicalMaterial({ color:0x33101e, roughness:0.28, clearcoat:0.85, clearcoatRoughness:0.15 });
+const BERRY_MAT2 = new THREE.MeshPhysicalMaterial({ color:0x4a1e2c, roughness:0.3, clearcoat:0.8, clearcoatRoughness:0.18 });
+const BERRY_GEO = new THREE.SphereGeometry(0.008, 8, 7);
+
+function buildLeaf(mats, sizeMul){
+  const group = new THREE.Group();
+  const mat = mats[Math.floor(Math.random()*mats.length)];
+  const blade = new THREE.Mesh(LEAF_GEO, mat);
+  blade.scale.setScalar(sizeMul);
+  blade.castShadow = true; blade.receiveShadow = true;
+  group.add(blade);
+  const petiole = new THREE.Mesh(new THREE.CylinderGeometry(0.0022,0.003,0.018*sizeMul,5), PETIOLE_MAT);
+  petiole.position.y = -0.009*sizeMul;
+  group.add(petiole);
+  return group;
+}
+
+function buildBerryCluster(sizeMul){
+  const group = new THREE.Group();
+  const n = 6 + Math.floor(Math.random()*6);
+  const stalkLen = 0.075*sizeMul;
+  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.0013,0.002,stalkLen,4), PEDICEL_MAT);
+  stalk.rotation.x = 0.15;
+  stalk.position.y = -stalkLen/2;
+  stalk.castShadow = true;
+  group.add(stalk);
+  for(let i=0;i<n;i++){
+    const t = (i+1)/(n+1);
+    const y = -t*stalkLen + Math.sin(t*8)*0.003*sizeMul;
+    const r = 0.01*sizeMul*(0.4+Math.random()*0.6);
+    const ang = Math.random()*Math.PI*2;
+    const bx = Math.cos(ang)*r, bz = Math.sin(ang)*r;
+    const pedicel = new THREE.Mesh(new THREE.CylinderGeometry(0.0006,0.0009,0.012*sizeMul,4), PEDICEL_MAT);
+    pedicel.position.set(bx*0.5, y+0.004*sizeMul, bz*0.5);
+    pedicel.rotation.z = Math.atan2(bx, 0.012*sizeMul);
+    group.add(pedicel);
+    const berry = new THREE.Mesh(BERRY_GEO, Math.random()<0.6 ? BERRY_MAT : BERRY_MAT2);
+    berry.position.set(bx, y, bz);
+    berry.scale.setScalar((0.75+Math.random()*0.5)*sizeMul);
+    berry.castShadow = true;
+    group.add(berry);
+  }
+  return group;
+}
+
+/* ============================= PROCEDURAL CLIMBER ============================= */
+const plant = new THREE.Group();
+plant.position.y = 0.485;
+scene.add(plant);
+
+let currentVariant = 'mature';
+let showBerries = true;
+
+const SHARED_GEOMETRIES = new Set([LEAF_GEO, BERRY_GEO]);
+function disposeGroup(group){
+  group.traverse(obj=>{
+    if(obj.isMesh){
+      if(Array.isArray(obj.material)){ obj.material.forEach(m=>{ if(m.dispose && !sharedMat(m)) m.dispose(); }); }
+      else if(obj.material && obj.material.dispose && !sharedMat(obj.material)){ obj.material.dispose(); }
+      if(obj.geometry && !SHARED_GEOMETRIES.has(obj.geometry) && obj.geometry.dispose){
+        obj.geometry.dispose();
+      }
+    }
+  });
+  while(group.children.length) group.remove(group.children[0]);
+}
+function sharedMat(m){
+  return m===BRANCH_MAT || m===PETIOLE_MAT || m===PEDICEL_MAT || m===BERRY_MAT || m===BERRY_MAT2;
+}
+
+function attachAlternateNodes(group, origin, end, dir, count, leafMats){
+  const perpBase = Math.abs(dir.y) > 0.95
+    ? new THREE.Vector3(1,0,0)
+    : new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0,1,0)).normalize();
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for(let i=1;i<=count;i++){
+    const t = i/(count+1);
+    const pos = origin.clone().lerp(end, t);
+    const perp = perpBase.clone().applyAxisAngle(dir, i*golden*1.4);
+    const outDir = perp.clone().add(dir.clone().multiplyScalar(0.3)).normalize();
+
+    const sizeMul = 0.85 + Math.random()*0.45;
+    const leaf = buildLeaf(leafMats, sizeMul);
+    leaf.position.copy(pos);
+    leaf.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), outDir);
+    leaf.rotateZ((Math.random()-0.5)*0.3);
+    leaf.userData.sway = true;
+    leaf.userData.phase = Math.random()*Math.PI*2;
+    leaf.userData.swayAmt = 0.4 + Math.random()*0.3;
+    leaf.userData.baseQuat = leaf.quaternion.clone();
+    group.add(leaf);
+
+    if(showBerries && Math.random() < 0.55){
+      const cluster = buildBerryCluster(0.9 + Math.random()*0.4);
+      cluster.position.copy(pos).addScaledVector(outDir, -0.01);
+      cluster.userData.sway = true;
+      cluster.userData.phase = Math.random()*Math.PI*2;
+      cluster.userData.swayAmt = 0.35;
+      cluster.userData.baseQuat = cluster.quaternion.clone();
+      group.add(cluster);
+    }
+  }
+}
+
+function addBranch(group, origin, dir, length, radius, depth, maxDepth, leafMats){
+  const end = origin.clone().addScaledVector(dir, length);
+  const mid = origin.clone().lerp(end, 0.5);
+  const cyl = new THREE.CylinderGeometry(Math.max(radius*0.6,0.005), radius, length, 7);
+  const mesh = new THREE.Mesh(cyl, BRANCH_MAT);
+  mesh.position.copy(mid);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  group.add(mesh);
+
+  if(depth >= 1){
+    const nodeCount = depth >= maxDepth ? (6+Math.floor(Math.random()*3)) : (4+Math.floor(Math.random()*2));
+    attachAlternateNodes(group, origin, end, dir, nodeCount, leafMats);
+  }
+
+  if(depth >= maxDepth) return;
+
+  const nChildren = depth===0 ? (6+Math.floor(Math.random()*3)) : (2+Math.floor(Math.random()*2));
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for(let c=0;c<nChildren;c++){
+    const spreadAngle = (depth===0 ? 0.7 : 0.6) + Math.random()*0.35;
+    const az = c*golden*1.8 + Math.random()*0.6;
+    const outward = new THREE.Vector3(Math.cos(az), 0, Math.sin(az));
+    const childDir = dir.clone().multiplyScalar(Math.cos(spreadAngle))
+      .addScaledVector(outward, Math.sin(spreadAngle)).normalize();
+    const childLen = length * (0.68 + Math.random()*0.18);
+    const childRad = radius * (0.6 + Math.random()*0.14);
+    addBranch(group, end, childDir, childLen, childRad, depth+1, maxDepth, leafMats);
+  }
+}
+
+function growPlant(variant){
+  disposeGroup(plant);
+  currentVariant = variant;
+  const leafMats = buildLeafMaterials(PALETTES[variant].leaf);
+
+  const trunkOrigin = new THREE.Vector3(0, 0, 0);
+  const trunkDir = new THREE.Vector3(0.04, 1, 0.03).normalize();
+  const trunkLen = 0.32 + Math.random()*0.06;
+  addBranch(plant, trunkOrigin, trunkDir, trunkLen, 0.028, 0, 3, leafMats);
+}
+growPlant('mature');
+
+/* ============================= CAMERA ORBIT ============================= */
+let radius = 4.6, theta = 0.55, phi = 1.18;
+const target = new THREE.Vector3(0, 0.95, 0);
+let isDragging = false, lastX = 0, lastY = 0;
+let velTheta = 0, velPhi = 0;
+let autoRotate = false;
+
+function updateCamera(){
+  phi = Math.min(Math.max(phi, 0.32), 1.48);
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+function hideHint(){ document.getElementById('hint').classList.add('hidden'); }
+
+container.addEventListener('pointerdown', e=>{
+  isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  container.classList.add('dragging'); hideHint();
+});
+window.addEventListener('pointerup', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointercancel', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velTheta = -dx*0.0055; velPhi = -dy*0.0055;
+  theta += velTheta; phi += velPhi;
+  updateCamera();
+});
+container.addEventListener('wheel', e=>{
+  e.preventDefault();
+  radius += e.deltaY*0.003;
+  radius = Math.min(Math.max(radius, 2.0), 9.5);
+  updateCamera();
+}, { passive:false });
+
+/* ============================= UI ============================= */
+const btnAuto = document.getElementById('btnAuto');
+const btnBerries = document.getElementById('btnBerries');
+const btnMature = document.getElementById('btnMature');
+const btnFresh = document.getElementById('btnFresh');
+const btnDayNight = document.getElementById('btnDayNight');
+const btnReset = document.getElementById('btnReset');
+
+btnAuto.onclick = ()=>{ autoRotate = !autoRotate; btnAuto.classList.toggle('active', autoRotate); };
+btnBerries.onclick = ()=>{ showBerries = !showBerries; btnBerries.classList.toggle('active', showBerries); growPlant(currentVariant); };
+btnMature.onclick = ()=>{ if(currentVariant==='mature') return; growPlant('mature'); btnMature.classList.add('active'); btnFresh.classList.remove('active'); };
+btnFresh.onclick = ()=>{ if(currentVariant==='fresh') return; growPlant('fresh'); btnFresh.classList.add('active'); btnMature.classList.remove('active'); };
+
+let isNight = true;
+btnDayNight.onclick = ()=>{
+  isNight = !isNight;
+  scene.background = isNight ? NIGHT_SKY : DAY_SKY;
+  scene.fog.color = new THREE.Color(isNight ? 0x05060a : 0xdfe7d8);
+  key.intensity = isNight ? NIGHT_KEY_INT : DAY_KEY_INT;
+  key.color = new THREE.Color(isNight ? NIGHT_KEY_COL : DAY_KEY_COL);
+  const h = isNight ? NIGHT_HEMI : DAY_HEMI;
+  hemi.color = new THREE.Color(h[0]); hemi.groundColor = new THREE.Color(h[1]); hemi.intensity = h[2];
+  btnDayNight.textContent = isNight ? 'Night' : 'Day';
+};
+
+btnReset.onclick = ()=>{ theta = 0.55; phi = 1.18; radius = 4.6; velTheta = 0; velPhi = 0; updateCamera(); };
+
+/* ============================= ANIMATE ============================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if(!isDragging){
+    velTheta *= 0.9; velPhi *= 0.9;
+    theta += velTheta; phi += velPhi;
+    if(autoRotate) theta += dt*0.15;
+    updateCamera();
+  }
+
+  plant.rotation.z = Math.sin(t*0.2) * 0.013;
+  plant.rotation.x = Math.sin(t*0.15 + 1.4) * 0.007;
+
+  plant.traverse(obj=>{
+    if(obj.userData && obj.userData.sway){
+      const s = Math.sin(t*0.78 + obj.userData.phase) * 0.13 * obj.userData.swayAmt
+              + Math.sin(t*1.85 + obj.userData.phase*1.6) * 0.045 * obj.userData.swayAmt;
+      obj.quaternion.copy(obj.userData.baseQuat);
+      obj.rotateZ(s);
+    }
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>

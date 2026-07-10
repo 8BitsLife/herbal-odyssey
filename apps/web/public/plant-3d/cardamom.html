@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cardamom — Spice Plant</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,400..500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#0a0d07;
+    --brass:#c9973c;
+    --brass-soft: rgba(228,164,61,0.85);
+    --paper:#efe9db;
+    --paper-dim:#a9a390;
+    --glass: rgba(18,22,14,0.58);
+    --glass-border: rgba(228,164,61,0.25);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--ink);overflow:hidden;font-family:'Manrope',sans-serif;}
+  #scene{position:fixed;inset:0;cursor:grab;touch-action:none;}
+  #scene.dragging{cursor:grabbing;}
+  canvas{display:block;outline:none;}
+
+  #hud-top{
+    position:fixed; top:26px; left:28px; color:var(--paper);
+    user-select:none; pointer-events:none;
+  }
+  .eyebrow{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--brass-soft); margin-bottom:6px; font-weight:600;
+  }
+  h1.title{
+    font-family:'Fraunces', serif; font-weight:500; font-style:italic;
+    font-size:34px; margin:0; color:var(--paper); letter-spacing:.01em;
+  }
+  .sub{
+    font-size:12px; color:var(--paper-dim); margin-top:4px; max-width:250px; line-height:1.5;
+  }
+
+  #hint{
+    position:fixed; bottom:92px; left:50%; transform:translateX(-50%);
+    font-size:12px; color:var(--paper-dim); letter-spacing:.03em;
+    opacity:1; transition:opacity .7s ease; pointer-events:none; user-select:none;
+    text-align:center; white-space:nowrap;
+  }
+  #hint.hidden{opacity:0;}
+
+  #dock{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:6px;
+    background:var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-radius:999px; padding:6px; box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    max-width:92vw; overflow-x:auto;
+  }
+  .divider{width:1px; height:20px; background:var(--glass-border); margin:0 2px; flex:0 0 auto;}
+  button.ctl{
+    font-family:'Manrope',sans-serif; font-size:12px; font-weight:600;
+    color:var(--paper); background:transparent; border:none;
+    padding:9px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;
+    transition:background .2s, color .2s; flex:0 0 auto;
+  }
+  button.ctl:hover{ background:rgba(255,255,255,0.06); }
+  button.ctl.active{ background:var(--brass); color:#241a0c; }
+  .variant-group{ display:flex; background:rgba(0,0,0,0.25); border-radius:999px; padding:2px; flex:0 0 auto;}
+  .variant-group button.ctl{ padding:7px 12px; }
+
+  @media (max-width:560px){
+    h1.title{font-size:26px;}
+    #hud-top{top:18px; left:18px;}
+    .sub{display:none;}
+    #dock{gap:2px;}
+    button.ctl{padding:8px 10px; font-size:11px;}
+  }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div id="hud-top">
+    <div class="eyebrow">इलायची · Elettaria cardamomum</div>
+    <h1 class="title">Cardamom</h1>
+    <div class="sub">Tall leafy canes rise from a clump, while separate flowering panicles trail along the ground bearing the spice pods.</div>
+  </div>
+
+  <div id="hint">Drag to rotate · Scroll to zoom</div>
+
+  <div id="dock">
+    <button class="ctl" id="btnAuto">Auto-rotate</button>
+    <button class="ctl active" id="btnFlowers">Panicles</button>
+    <div class="divider"></div>
+    <div class="variant-group">
+      <button class="ctl active" id="btnRama">Malabar</button>
+      <button class="ctl" id="btnKrishna">Mysore</button>
+    </div>
+    <div class="divider"></div>
+    <button class="ctl" id="btnDayNight">Night</button>
+    <button class="ctl" id="btnReset">Reset view</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================= SETUP ============================= */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+function skyTexture(top, bottom){
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0,0,0,256);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0,0,8,256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+const NIGHT_SKY = skyTexture('#141c10', '#040503');
+const DAY_SKY   = skyTexture('#c9dfd9', '#e9edc5');
+scene.background = NIGHT_SKY;
+scene.fog = new THREE.Fog(0x05060a, 6, 17);
+
+camera.position.set(3.6, 2.5, 4.8);
+
+/* ============================= LIGHTS ============================= */
+const hemi = new THREE.HemisphereLight(0x8fae7c, 0x1b1408, 0.68);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffd9a6, 1.35);
+key.position.set(3.0, 5.4, 2.4);
+key.castShadow = true;
+key.shadow.mapSize.set(1536,1536);
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 15;
+key.shadow.camera.left = -3.0; key.shadow.camera.right = 3.0;
+key.shadow.camera.top = 3.2; key.shadow.camera.bottom = -1.6;
+key.shadow.bias = -0.0025;
+key.shadow.radius = 4;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7fa3ff, 0.22);
+rim.position.set(-3.4, 2.4, -2.6);
+scene.add(rim);
+
+const fill = new THREE.PointLight(0xffb35c, 0.6, 7, 2);
+fill.position.set(-1.2, 0.9, 1.7);
+scene.add(fill);
+
+const NIGHT_KEY_INT = 1.35, DAY_KEY_INT = 1.75;
+const NIGHT_KEY_COL = 0xffd9a6, DAY_KEY_COL = 0xfff6e2;
+const NIGHT_HEMI = [0x8fae7c, 0x1b1408, 0.68];
+const DAY_HEMI   = [0xbfe0d8, 0x8a7550, 0.95];
+
+/* ============================= TEXTURES ============================= */
+function noiseCanvas(w,h,base,speckle,count,alpha){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = base; ctx.fillRect(0,0,w,h);
+  for(let i=0;i<count;i++){
+    ctx.fillStyle = speckle[Math.floor(Math.random()*speckle.length)];
+    ctx.globalAlpha = alpha*(0.4+Math.random()*0.6);
+    const x=Math.random()*w, y=Math.random()*h, r=1+Math.random()*(w*0.02);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+// Reddish laterite garden soil for the pot's topsoil.
+const soilCanvas = noiseCanvas(256,256,'#7a3d24', ['#8f4a2c','#5c2c18','#a05a36','#6b3520'], 900, 0.5);
+const soilTex = new THREE.CanvasTexture(soilCanvas);
+soilTex.wrapS = soilTex.wrapT = THREE.RepeatWrapping; soilTex.repeat.set(3,3);
+
+const potCanvas = noiseCanvas(256,256,'#8a4a2c', ['#a5613b','#733c22','#b3714a','#642f19'], 700, 0.5);
+const potTex = new THREE.CanvasTexture(potCanvas);
+potTex.wrapS = THREE.RepeatWrapping; potTex.wrapT = THREE.ClampToEdgeWrapping; potTex.repeat.set(4,1);
+
+/* ============================= GROUND + POT ============================= */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(3.6, 72),
+  new THREE.MeshStandardMaterial({ color:0x2a2116, roughness:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -0.001;
+ground.receiveShadow = true;
+scene.add(ground);
+
+function buildPot(){
+  const pts = [
+    new THREE.Vector2(0.00, 0.00),
+    new THREE.Vector2(0.30, 0.00),
+    new THREE.Vector2(0.34, 0.02),
+    new THREE.Vector2(0.30, 0.10),
+    new THREE.Vector2(0.24, 0.22),
+    new THREE.Vector2(0.235,0.34),
+    new THREE.Vector2(0.27, 0.42),
+    new THREE.Vector2(0.30, 0.44),
+    new THREE.Vector2(0.28, 0.46),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 40);
+  const mat = new THREE.MeshStandardMaterial({ map: potTex, roughness:0.85, metalness:0.02, color:0xffffff });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return mesh;
+}
+const pot = buildPot();
+scene.add(pot);
+
+const soilTop = new THREE.Mesh(
+  new THREE.CircleGeometry(0.255, 40),
+  new THREE.MeshStandardMaterial({ map: soilTex, roughness:1 })
+);
+soilTop.rotation.x = -Math.PI/2;
+soilTop.position.y = 0.445;
+soilTop.receiveShadow = true;
+scene.add(soilTop);
+
+
+/* ============================= LEAF GEOMETRY (canopy) ============================= */
+// Broad lanceolate leaf on a short petiole, similar in form to ginger-family
+// foliage — attached along the upper stem rather than at the base.
+function makeLeafShape(len, wid){
+  const shape = new THREE.Shape();
+  const nSeg = 40;
+  const right = [];
+  const petioleFrac = 0.10;
+  for(let i=0;i<=nSeg;i++){
+    const t = i/nSeg;
+    const y = t*len;
+    let widthProfile;
+    if(t < petioleFrac){
+      const pt = t/petioleFrac;
+      widthProfile = 0.05 + pt*pt*0.05;
+    } else {
+      const tt = (t-petioleFrac)/(1-petioleFrac);
+      widthProfile = 0.10 + Math.sin(Math.PI*Math.pow(tt, 0.6)) * 0.90;
+    }
+    const r = (wid/2) * Math.max(widthProfile, 0);
+    right.push(new THREE.Vector2(r, y));
+  }
+  shape.moveTo(0,0);
+  for(const p of right) shape.lineTo(p.x, p.y);
+  for(let i=nSeg;i>=0;i--) shape.lineTo(-right[i].x, right[i].y);
+  shape.lineTo(0,0);
+  return shape;
+}
+
+function makeLeafGeometry(len, wid, thickness){
+  const shape = makeLeafShape(len, wid);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness, bevelEnabled: true, bevelThickness: thickness*0.3,
+    bevelSize: wid*0.02, bevelSegments: 2, steps: 1, curveSegments: 8
+  });
+  geo.translate(0, 0, -thickness/2);
+  const pos = geo.attributes.position;
+  const colors = [];
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const tt = Math.min(1, y/len);
+    const arch = Math.sin(tt*Math.PI*0.5)*len*0.04 - Math.pow(tt,2.2)*len*0.20;
+    const channel = z>=0 ? -(x*x)/(wid*wid)*wid*0.10 : (x*x)/(wid*wid)*wid*0.03;
+    pos.setZ(i, z + arch + channel);
+    const midribGlow = Math.max(0, 1-Math.abs(x)/(wid*0.10));
+    const speckle = Math.random()<0.03 ? 0.12+Math.random()*0.12 : 0;
+    const shade = 0.68 + Math.random()*0.08 + midribGlow*0.22 + speckle;
+    colors.push(shade*0.85, shade, shade*0.66);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* ============================= PANICLE BRACT GEOMETRY ============================= */
+// Tiny lanceolate scale used to build the trailing basal flower panicles.
+function makeBractGeometry(len, wid, thickness){
+  const shape = makeLeafShape(len, wid);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness, bevelEnabled: false, steps: 1, curveSegments: 4
+  });
+  geo.translate(0, 0, -thickness/2);
+  geo.computeVertexNormals();
+  return geo;
+}
+const BRACT_GEO = makeBractGeometry(0.035, 0.014, 0.002);
+const BUD_GEO = new THREE.SphereGeometry(0.006, 6, 5);
+const FLOWER_TRUMPET_GEO = new THREE.ConeGeometry(0.011, 0.026, 7, 1, true);
+
+/* ============================= PALETTES ============================= */
+const PALETTES = {
+  malabar: {
+    leaf: ['#3f7a34', '#356b2c', '#4a8a3e'],
+    stem: '#6ba24f',
+    bract: ['#e8e4c8', '#d8d0a0', '#c9a8b8', '#b98fae'],
+    bud: '#f2ece0',
+    flower: '#f5eefc',
+  },
+  mysore: {
+    leaf: ['#356b40', '#2c5c35', '#3f7a4a'],
+    stem: '#5f9450',
+    bract: ['#dcd8bc', '#c9c194', '#bd94ab', '#a67e9c'],
+    bud: '#ece6da',
+    flower: '#efe4f7',
+  },
+};
+
+function buildLeafMaterials(variant){
+  return PALETTES[variant].leaf.map(hex => new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(hex),
+    vertexColors: true,
+    roughness: 0.4,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.4,
+    side: THREE.DoubleSide,
+  }));
+}
+
+/* ============================= PLANT BUILDER ============================= */
+const plant = new THREE.Group();
+plant.position.y = 0.445;
+scene.add(plant);
+
+let currentVariant = 'malabar';
+let showPanicles = true;
+
+const CANOPY_LEAF_GEO = makeLeafGeometry(0.62, 0.10, 0.008);
+const SHARED_GEOMETRIES = new Set([CANOPY_LEAF_GEO, BRACT_GEO, BUD_GEO]);
+
+function disposeGroup(group){
+  group.traverse(obj=>{
+    if(obj.isMesh){
+      if(Array.isArray(obj.material)){ obj.material.forEach(m=>{ if(m.dispose) m.dispose(); }); }
+      else if(obj.material && obj.material.dispose){ obj.material.dispose(); }
+      if(obj.geometry && !SHARED_GEOMETRIES.has(obj.geometry) && obj.geometry.dispose){
+        obj.geometry.dispose();
+      }
+    }
+  });
+  while(group.children.length) group.remove(group.children[0]);
+}
+
+function buildStems(leafMats, stemColor, group){
+  const stemMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(stemColor), roughness:0.35, clearcoat:0.4 });
+  const nStems = 6 + Math.floor(Math.random()*2);
+  const golden = Math.PI * (3 - Math.sqrt(5));
+
+  for(let s=0; s<nStems; s++){
+    const ang = s*golden;
+    const baseR = 0.015 + Math.random()*0.03;
+    const basePos = new THREE.Vector3(Math.cos(ang)*baseR, 0, Math.sin(ang)*baseR);
+    const stemHeight = 0.95 + Math.random()*0.35;
+    const lean = (0.03 + Math.random()*0.05);
+    const leanAng = Math.random()*Math.PI*2;
+    const dir = new THREE.Vector3(Math.sin(lean)*Math.cos(leanAng), Math.cos(lean), Math.sin(lean)*Math.sin(leanAng)).normalize();
+    const topPos = basePos.clone().add(dir.clone().multiplyScalar(stemHeight));
+
+    const stemGeo = new THREE.CylinderGeometry(0.008, 0.013, stemHeight, 7);
+    const stemMesh = new THREE.Mesh(stemGeo, stemMat);
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+    stemMesh.quaternion.copy(quat);
+    stemMesh.position.copy(basePos.clone().lerp(topPos, 0.5));
+    stemMesh.castShadow = true; stemMesh.receiveShadow = true;
+    group.add(stemMesh);
+
+    // leaves concentrated in the upper portion of the stem, alternating sides
+    const nLeaves = 4 + Math.floor(Math.random()*3);
+    let orient = Math.random()*Math.PI*2;
+    for(let li=0; li<nLeaves; li++){
+      const hFrac = 0.55 + (li/(nLeaves-1||1))*0.42;
+      const leafBase = basePos.clone().lerp(topPos, Math.min(hFrac,1));
+      const droopTilt = 0.55 + Math.random()*0.35;
+      const leafDir = dir.clone().applyAxisAngle(
+        new THREE.Vector3(-Math.sin(orient), 0, Math.cos(orient)), droopTilt
+      ).normalize();
+      const mat = leafMats[Math.floor(Math.random()*leafMats.length)];
+      const mesh = new THREE.Mesh(CANOPY_LEAF_GEO, mat);
+      const lq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), leafDir);
+      mesh.quaternion.copy(lq);
+      mesh.rotateY((Math.random()-0.5)*0.2);
+      const sizeScale = 0.85 + Math.random()*0.35 - (li===nLeaves-1 ? 0.25 : 0);
+      mesh.scale.setScalar(sizeScale);
+      mesh.position.copy(leafBase);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.userData.sway = true;
+      mesh.userData.phase = Math.random()*Math.PI*2;
+      mesh.userData.swayAmt = 0.4 + Math.random()*0.3;
+      mesh.userData.baseQuat = mesh.quaternion.clone();
+      group.add(mesh);
+      orient += Math.PI * (0.6 + Math.random()*0.3);
+    }
+  }
+}
+
+function panicleSpinePoint(t, length, bend){
+  const x = t*length;
+  const z = bend*t*t;
+  // rises gently near the base, then cascades downward once it clears
+  // the soil's edge and drapes over the pot rim
+  const y = 0.026 + 0.055*Math.sin(t*Math.PI*0.5) - Math.pow(t,1.6)*0.34;
+  return new THREE.Vector3(x, y, z);
+}
+
+function buildPanicles(bractMats, budMat, flowerMat, group){
+  const nPanicles = 13 + Math.floor(Math.random()*4);
+  for(let p=0; p<nPanicles; p++){
+    const baseAng = (p/nPanicles)*Math.PI*2 + Math.random()*0.3;
+    const length = 0.30 + Math.random()*0.16;
+    const bend = (Math.random()-0.5)*0.20;
+    const segs = 11;
+    const rotY = new THREE.Matrix4().makeRotationY(baseAng);
+
+    let prevPos = null;
+    for(let i=0;i<=segs;i++){
+      const t = i/segs;
+      const localPos = panicleSpinePoint(t, length, bend);
+      const worldPos = localPos.clone().applyMatrix4(rotY);
+
+      if(prevPos){
+        const segLen = worldPos.distanceTo(prevPos);
+        const spineMat = new THREE.MeshStandardMaterial({ color:0xa6a878, roughness:0.6 });
+        const spineGeo = new THREE.CylinderGeometry(0.0035*(1-t*0.5), 0.0045*(1-t*0.4), segLen, 5);
+        const spine = new THREE.Mesh(spineGeo, spineMat);
+        const dir = new THREE.Vector3().subVectors(worldPos, prevPos).normalize();
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+        spine.quaternion.copy(q);
+        spine.position.copy(prevPos.clone().lerp(worldPos, 0.5));
+        spine.castShadow = true; spine.receiveShadow = true;
+        group.add(spine);
+
+        // three alternating bract scales per node for a fuller, denser spike
+        const dirLocal = dir.clone();
+        [-1, 0, 1].forEach(side=>{
+          const perp = new THREE.Vector3().crossVectors(dirLocal, new THREE.Vector3(0,1,0)).normalize();
+          const outDir = perp.clone().multiplyScalar(side || (Math.random()-0.5)*0.6).add(new THREE.Vector3(0,0.3,0)).normalize();
+          const mat = bractMats[Math.floor(Math.random()*bractMats.length)];
+          const bract = new THREE.Mesh(BRACT_GEO, mat);
+          const bq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), outDir);
+          bract.quaternion.copy(bq);
+          bract.rotateY(Math.random()*Math.PI*2);
+          bract.scale.setScalar(0.85 + Math.random()*0.55);
+          bract.position.copy(spine.position);
+          bract.castShadow = true;
+          group.add(bract);
+        });
+
+        // dense pale buds all along the outer two-thirds of the panicle
+        if(t > 0.28 && Math.random() < 0.82){
+          const bud = new THREE.Mesh(BUD_GEO, budMat);
+          bud.position.copy(worldPos.clone().add(new THREE.Vector3(0, 0.006, 0)));
+          bud.scale.setScalar(0.75 + Math.random()*0.65);
+          bud.castShadow = true;
+          group.add(bud);
+        }
+
+        // small open trumpet flowers near the tips for a fuller bloom
+        if(t > 0.55 && Math.random() < 0.45){
+          const flower = new THREE.Mesh(FLOWER_TRUMPET_GEO, flowerMat);
+          const fOut = new THREE.Vector3(dir.x*0.4, 1, dir.z*0.4).normalize();
+          const fq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), fOut);
+          flower.quaternion.copy(fq);
+          flower.rotateY(Math.random()*Math.PI*2);
+          flower.position.copy(worldPos.clone().add(new THREE.Vector3(0,0.008,0)));
+          flower.scale.setScalar(0.8 + Math.random()*0.5);
+          flower.castShadow = true;
+          group.add(flower);
+        }
+      }
+      prevPos = worldPos;
+    }
+  }
+}
+
+function growPlant(variant){
+  disposeGroup(plant);
+  currentVariant = variant;
+  const palette = PALETTES[variant];
+  const leafMats = buildLeafMaterials(variant);
+  buildStems(leafMats, palette.stem, plant);
+  if(showPanicles){
+    const bractMats = palette.bract.map(hex => new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(hex), roughness:0.5, clearcoat:0.2, side: THREE.DoubleSide,
+    }));
+    const budMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(palette.bud), roughness:0.5 });
+    const flowerMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(palette.flower), roughness:0.35, clearcoat:0.4, side: THREE.DoubleSide });
+    buildPanicles(bractMats, budMat, flowerMat, plant);
+  }
+}
+growPlant('malabar');
+
+
+/* ============================= CAMERA ORBIT ============================= */
+let radius = 5.0, theta = 0.55, phi = 1.20;
+const target = new THREE.Vector3(0, 0.95, 0);
+let isDragging = false, lastX = 0, lastY = 0;
+let velTheta = 0, velPhi = 0;
+let autoRotate = false;
+
+function updateCamera(){
+  phi = Math.min(Math.max(phi, 0.32), 1.48);
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+function hideHint(){ document.getElementById('hint').classList.add('hidden'); }
+
+container.addEventListener('pointerdown', e=>{
+  isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  container.classList.add('dragging'); hideHint();
+});
+window.addEventListener('pointerup', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointercancel', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velTheta = -dx*0.0055; velPhi = -dy*0.0055;
+  theta += velTheta; phi += velPhi;
+  updateCamera();
+});
+container.addEventListener('wheel', e=>{
+  e.preventDefault();
+  radius += e.deltaY*0.0032;
+  radius = Math.min(Math.max(radius, 2.2), 10.0);
+  updateCamera();
+}, { passive:false });
+
+/* ============================= UI ============================= */
+const btnAuto = document.getElementById('btnAuto');
+const btnFlowers = document.getElementById('btnFlowers');
+const btnRama = document.getElementById('btnRama');
+const btnKrishna = document.getElementById('btnKrishna');
+const btnDayNight = document.getElementById('btnDayNight');
+const btnReset = document.getElementById('btnReset');
+
+btnAuto.onclick = ()=>{ autoRotate = !autoRotate; btnAuto.classList.toggle('active', autoRotate); };
+btnFlowers.onclick = ()=>{ showPanicles = !showPanicles; btnFlowers.classList.toggle('active', showPanicles); growPlant(currentVariant); };
+btnRama.onclick = ()=>{ if(currentVariant==='malabar') return; growPlant('malabar'); btnRama.classList.add('active'); btnKrishna.classList.remove('active'); };
+btnKrishna.onclick = ()=>{ if(currentVariant==='mysore') return; growPlant('mysore'); btnKrishna.classList.add('active'); btnRama.classList.remove('active'); };
+
+let isNight = true;
+btnDayNight.onclick = ()=>{
+  isNight = !isNight;
+  scene.background = isNight ? NIGHT_SKY : DAY_SKY;
+  scene.fog.color = new THREE.Color(isNight ? 0x05060a : 0xdfe7d8);
+  key.intensity = isNight ? NIGHT_KEY_INT : DAY_KEY_INT;
+  key.color = new THREE.Color(isNight ? NIGHT_KEY_COL : DAY_KEY_COL);
+  const h = isNight ? NIGHT_HEMI : DAY_HEMI;
+  hemi.color = new THREE.Color(h[0]); hemi.groundColor = new THREE.Color(h[1]); hemi.intensity = h[2];
+  btnDayNight.textContent = isNight ? 'Night' : 'Day';
+};
+
+btnReset.onclick = ()=>{ theta = 0.55; phi = 1.20; radius = 5.0; velTheta = 0; velPhi = 0; updateCamera(); };
+
+/* ============================= ANIMATE ============================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if(!isDragging){
+    velTheta *= 0.9; velPhi *= 0.9;
+    theta += velTheta; phi += velPhi;
+    if(autoRotate) theta += dt*0.14;
+    updateCamera();
+  }
+
+  plant.rotation.z = Math.sin(t*0.18) * 0.018;
+  plant.rotation.x = Math.sin(t*0.14 + 1.4) * 0.01;
+
+  plant.traverse(obj=>{
+    if(obj.userData && obj.userData.sway){
+      const s = Math.sin(t*0.55 + obj.userData.phase) * 0.08 * obj.userData.swayAmt
+              + Math.sin(t*1.4 + obj.userData.phase*1.6) * 0.03 * obj.userData.swayAmt;
+      obj.quaternion.copy(obj.userData.baseQuat);
+      obj.rotateZ(s);
+    }
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>

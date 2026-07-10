@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bibhitaki — Medicinal Tree</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,400..500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#0a0d07;
+    --brass:#c9973c;
+    --brass-soft: rgba(228,164,61,0.85);
+    --paper:#efe9db;
+    --paper-dim:#a9a390;
+    --glass: rgba(18,22,14,0.58);
+    --glass-border: rgba(228,164,61,0.25);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--ink);overflow:hidden;font-family:'Manrope',sans-serif;}
+  #scene{position:fixed;inset:0;cursor:grab;touch-action:none;}
+  #scene.dragging{cursor:grabbing;}
+  canvas{display:block;outline:none;}
+
+  #hud-top{
+    position:fixed; top:26px; left:28px; color:var(--paper);
+    user-select:none; pointer-events:none;
+  }
+  .eyebrow{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--brass-soft); margin-bottom:6px; font-weight:600;
+  }
+  h1.title{
+    font-family:'Fraunces', serif; font-weight:500; font-style:italic;
+    font-size:34px; margin:0; color:var(--paper); letter-spacing:.01em;
+  }
+  .sub{
+    font-size:12px; color:var(--paper-dim); margin-top:4px; max-width:250px; line-height:1.5;
+  }
+
+  #hint{
+    position:fixed; bottom:92px; left:50%; transform:translateX(-50%);
+    font-size:12px; color:var(--paper-dim); letter-spacing:.03em;
+    opacity:1; transition:opacity .7s ease; pointer-events:none; user-select:none;
+    text-align:center; white-space:nowrap;
+  }
+  #hint.hidden{opacity:0;}
+
+  #dock{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:6px;
+    background:var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-radius:999px; padding:6px; box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    max-width:92vw; overflow-x:auto;
+  }
+  .divider{width:1px; height:20px; background:var(--glass-border); margin:0 2px; flex:0 0 auto;}
+  button.ctl{
+    font-family:'Manrope',sans-serif; font-size:12px; font-weight:600;
+    color:var(--paper); background:transparent; border:none;
+    padding:9px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;
+    transition:background .2s, color .2s; flex:0 0 auto;
+  }
+  button.ctl:hover{ background:rgba(255,255,255,0.06); }
+  button.ctl.active{ background:var(--brass); color:#241a0c; }
+  .variant-group{ display:flex; background:rgba(0,0,0,0.25); border-radius:999px; padding:2px; flex:0 0 auto;}
+  .variant-group button.ctl{ padding:7px 12px; }
+
+  @media (max-width:560px){
+    h1.title{font-size:26px;}
+    #hud-top{top:18px; left:18px;}
+    .sub{display:none;}
+    #dock{gap:2px;}
+    button.ctl{padding:8px 10px; font-size:11px;}
+  }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div id="hud-top">
+    <div class="eyebrow">बिभीतकी · Terminalia bellirica</div>
+    <h1 class="title">Bibhitaki</h1>
+    <div class="sub">A tall forest tree whose leaves cluster at the branch tips alongside dense bunches of ribbed, olive-like fruit.</div>
+  </div>
+
+  <div id="hint">Drag to rotate · Scroll to zoom</div>
+
+  <div id="dock">
+    <button class="ctl" id="btnAuto">Auto-rotate</button>
+    <button class="ctl active" id="btnFruit">Fruit</button>
+    <div class="divider"></div>
+    <div class="variant-group">
+      <button class="ctl active" id="btnRama">Ripening</button>
+      <button class="ctl" id="btnKrishna">Ripe</button>
+    </div>
+    <div class="divider"></div>
+    <button class="ctl" id="btnDayNight">Night</button>
+    <button class="ctl" id="btnReset">Reset view</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================= SETUP ============================= */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+function skyTexture(top, bottom){
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0,0,0,256);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0,0,8,256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+const NIGHT_SKY = skyTexture('#141c10', '#040503');
+const DAY_SKY   = skyTexture('#c9dfd9', '#efe6c9');
+scene.background = NIGHT_SKY;
+scene.fog = new THREE.Fog(0x05060a, 6, 18);
+
+camera.position.set(4.0, 2.7, 5.2);
+
+/* ============================= LIGHTS ============================= */
+const hemi = new THREE.HemisphereLight(0x8fae7c, 0x1b1408, 0.68);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffd9a6, 1.35);
+key.position.set(3.4, 6.0, 2.8);
+key.castShadow = true;
+key.shadow.mapSize.set(1536,1536);
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 16;
+key.shadow.camera.left = -3.2; key.shadow.camera.right = 3.2;
+key.shadow.camera.top = 3.6; key.shadow.camera.bottom = -1.6;
+key.shadow.bias = -0.0025;
+key.shadow.radius = 4;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7fa3ff, 0.22);
+rim.position.set(-3.8, 2.8, -3.0);
+scene.add(rim);
+
+const fill = new THREE.PointLight(0xffb35c, 0.55, 8, 2);
+fill.position.set(-1.4, 1.0, 1.9);
+scene.add(fill);
+
+const NIGHT_KEY_INT = 1.35, DAY_KEY_INT = 1.75;
+const NIGHT_KEY_COL = 0xffd9a6, DAY_KEY_COL = 0xfff6e2;
+const NIGHT_HEMI = [0x8fae7c, 0x1b1408, 0.68];
+const DAY_HEMI   = [0xbfe0d8, 0x8a7550, 0.95];
+
+/* ============================= TEXTURES ============================= */
+function noiseCanvas(w,h,base,speckle,count,alpha){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = base; ctx.fillRect(0,0,w,h);
+  for(let i=0;i<count;i++){
+    ctx.fillStyle = speckle[Math.floor(Math.random()*speckle.length)];
+    ctx.globalAlpha = alpha*(0.4+Math.random()*0.6);
+    const x=Math.random()*w, y=Math.random()*h, r=1+Math.random()*(w*0.02);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+const soilCanvas = noiseCanvas(256,256,'#231409', ['#3a2414','#160c05','#4a3220','#1c1108'], 900, 0.55);
+const soilTex = new THREE.CanvasTexture(soilCanvas);
+soilTex.wrapS = soilTex.wrapT = THREE.RepeatWrapping; soilTex.repeat.set(3,3);
+
+const barkCanvas = noiseCanvas(256,256,'#a89880', ['#8a7a5e','#c2b49a','#6b5c46','#b0a086'], 900, 0.55);
+const barkTex = new THREE.CanvasTexture(barkCanvas);
+barkTex.wrapS = barkTex.wrapT = THREE.RepeatWrapping; barkTex.repeat.set(2,4);
+
+/* ============================= GROUND ============================= */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(4.0, 72),
+  new THREE.MeshStandardMaterial({ color:0x2a2116, roughness:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = 0;
+ground.receiveShadow = true;
+scene.add(ground);
+
+/* ============================= PALETTES ============================= */
+const PALETTES = {
+  ripening: { leaf: 0x4c7a3a, bark: 0xc7bba0, fruit: ['#7c8a4a','#8f9a52','#6b7a3e','#96a45c'] },
+  ripe:     { leaf: 0x466c36, bark: 0xbdae90, fruit: ['#8a6a3c','#6b4e28','#a5824a','#7a5c30'] },
+};
+
+/* ============================= MATERIALS ============================= */
+const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, color: 0xffffff, roughness:0.85, metalness:0.02 });
+const leafMat = new THREE.MeshPhysicalMaterial({ color: PALETTES.ripening.leaf, vertexColors:true, roughness:0.4, clearcoat:0.35, side: THREE.DoubleSide });
+
+/* ============================= UNIT GEOMETRIES ============================= */
+const BRANCH_GEO = new THREE.CylinderGeometry(0.72, 1, 1, 7, 1);
+BRANCH_GEO.translate(0, 0.5, 0);
+
+// Broad, glossy, blunt-tipped obovate leaf with a bright midrib.
+function makeLeafGeometry(len, wid, thickness){
+  const shape = new THREE.Shape();
+  const nSeg = 40;
+  const right = [];
+  const petioleFrac = 0.09;
+  for(let i=0;i<=nSeg;i++){
+    const t = i/nSeg;
+    const y = t*len;
+    let widthProfile;
+    if(t < petioleFrac){
+      const pt = t/petioleFrac;
+      widthProfile = 0.05 + pt*pt*0.08;
+    } else {
+      const tt = (t-petioleFrac)/(1-petioleFrac);
+      widthProfile = Math.sin(Math.PI * Math.pow(tt, 0.85));
+    }
+    const r = (wid/2) * Math.max(widthProfile, 0);
+    right.push(new THREE.Vector2(r, y));
+  }
+  shape.moveTo(0,0);
+  for(const p of right) shape.lineTo(p.x, p.y);
+  for(let i=nSeg;i>=0;i--) shape.lineTo(-right[i].x, right[i].y);
+  shape.lineTo(0,0);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness, bevelEnabled: true, bevelThickness: thickness*0.3,
+    bevelSize: wid*0.02, bevelSegments: 2, steps: 1, curveSegments: 8
+  });
+  geo.translate(0, 0, -thickness/2);
+  const pos = geo.attributes.position;
+  const colors = [];
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const tt = Math.min(1, y/len);
+    const arch = Math.sin(tt*Math.PI*0.4)*len*0.03 - Math.pow(tt,2.4)*len*0.09;
+    const channel = z>=0 ? -(x*x)/(wid*wid)*wid*0.09 : (x*x)/(wid*wid)*wid*0.03;
+    pos.setZ(i, z + arch + channel);
+    const midribGlow = Math.max(0, 1-Math.abs(x)/(wid*0.09));
+    const speckle = Math.random()<0.02 ? 0.1+Math.random()*0.1 : 0;
+    const shade = 0.62 + Math.random()*0.07 + midribGlow*0.22 + speckle;
+    colors.push(shade*0.72, shade*0.95, shade*0.5);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+const LEAF_GEO = makeLeafGeometry(0.11, 0.062, 0.006);
+
+// Small oval, faintly ribbed drupe.
+const FRUIT_GEO = new THREE.SphereGeometry(0.013, 8, 6);
+{
+  const pos = FRUIT_GEO.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const ang = Math.atan2(z,x);
+    const rib = 1 + 0.05*Math.sin(ang*8);
+    pos.setX(i, x*rib); pos.setZ(i, z*rib); pos.setY(i, y*1.28);
+  }
+  FRUIT_GEO.computeVertexNormals();
+}
+
+/* ============================= TREE BUILDER ============================= */
+const plant = new THREE.Group();
+plant.position.y = 0;
+scene.add(plant);
+
+let branchMesh = null;
+let currentVariant = 'ripening';
+let showFruit = true;
+
+const dummy = new THREE.Object3D();
+function branchMatrix(start, end, radius0){
+  const dir = new THREE.Vector3().subVectors(end, start);
+  const length = dir.length();
+  dir.normalize();
+  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+  const m = new THREE.Matrix4();
+  const scaleM = new THREE.Matrix4().makeScale(radius0, length, radius0);
+  const rotM = new THREE.Matrix4().makeRotationFromQuaternion(quat);
+  const posM = new THREE.Matrix4().makeTranslation(start.x, start.y, start.z);
+  m.multiply(posM).multiply(rotM).multiply(scaleM);
+  return m;
+}
+
+function addLeafCluster(group, originPos, dir){
+  const n = 5 + Math.floor(Math.random()*3);
+  const up0 = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1,0,0) : new THREE.Vector3(0,1,0);
+  const right = new THREE.Vector3().crossVectors(dir, up0).normalize();
+  for(let i=0;i<n;i++){
+    const ang = (i/n)*Math.PI*2 + Math.random()*0.4;
+    const tilt = (35 + Math.random()*35) * Math.PI/180;
+    const rotAxis = right.clone().applyAxisAngle(dir, ang);
+    const leafDir = dir.clone().applyAxisAngle(
+      new THREE.Vector3().crossVectors(dir, rotAxis).normalize() || right, tilt
+    );
+    const leafDirFinal = dir.clone().multiplyScalar(Math.cos(tilt)).add(rotAxis.multiplyScalar(Math.sin(tilt))).normalize();
+    const mat = leafMat;
+    const mesh = new THREE.Mesh(LEAF_GEO, mat);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), leafDirFinal);
+    mesh.quaternion.copy(q);
+    mesh.rotateY((Math.random()-0.5)*0.4);
+    mesh.scale.setScalar(0.8 + Math.random()*0.45);
+    mesh.position.copy(originPos);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+}
+
+function addFruitCluster(group, fruitMats, originPos, dir){
+  const n = 7 + Math.floor(Math.random()*6);
+  const hangCenter = originPos.clone().add(dir.clone().multiplyScalar(0.018)).add(new THREE.Vector3(0,-0.012,0));
+  for(let i=0;i<n;i++){
+    const jitter = new THREE.Vector3(
+      (Math.random()-0.5)*0.028,
+      -Math.random()*0.022,
+      (Math.random()-0.5)*0.028
+    );
+    const mat = fruitMats[Math.floor(Math.random()*fruitMats.length)];
+    const fruit = new THREE.Mesh(FRUIT_GEO, mat);
+    fruit.position.copy(hangCenter.clone().add(jitter));
+    fruit.rotation.set(Math.random()*Math.PI, Math.random()*Math.PI, Math.random()*Math.PI);
+    fruit.scale.setScalar(0.85 + Math.random()*0.4);
+    fruit.castShadow = true;
+    group.add(fruit);
+  }
+}
+
+function buildTreeData(){
+  const branchList = [];
+  const leafAnchors = [];
+  const fruitAnchors = [];
+
+  const maxDepth = 3;
+
+  function recurse(origin, dir, length, radius, depth){
+    const end = origin.clone().add(dir.clone().multiplyScalar(length));
+    branchList.push({ start: origin.clone(), end: end.clone(), radius });
+
+    if(depth<=0){
+      leafAnchors.push({ pos: end.clone(), dir: dir.clone() });
+      if(Math.random() < 0.55){
+        fruitAnchors.push({ pos: end.clone(), dir: dir.clone() });
+      }
+      return;
+    }
+
+    const nChildren = 2 + (Math.random()<0.35 ? 1 : 0);
+    for(let c=0;c<nChildren;c++){
+      const spreadAngle = 0.35 + Math.random()*0.55;
+      const twist = Math.random()*Math.PI*2;
+      const perpSeed = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1,0.001,0) : new THREE.Vector3(0,1,0.001);
+      const perp = new THREE.Vector3().crossVectors(dir, perpSeed).normalize();
+      let newDir = dir.clone().applyAxisAngle(perp, spreadAngle);
+      newDir.applyAxisAngle(dir, twist);
+      newDir.y += 0.16;
+      newDir.normalize();
+      const newLength = length * (0.7 + Math.random()*0.14);
+      const newRadius = radius * (0.62 + Math.random()*0.12);
+      recurse(end, newDir, newLength, newRadius, depth-1);
+    }
+  }
+
+  const trunkHeight = 0.70;
+  const trunkTop = new THREE.Vector3(0, trunkHeight, 0);
+  branchList.push({ start: new THREE.Vector3(0,0,0), end: trunkTop.clone(), radius: 0.062 });
+
+  const nMain = 4 + Math.floor(Math.random()*2);
+  for(let i=0;i<nMain;i++){
+    const ang = (i/nMain)*Math.PI*2 + Math.random()*0.5;
+    const tilt = 0.5 + Math.random()*0.35;
+    const dir = new THREE.Vector3(Math.sin(tilt)*Math.cos(ang), Math.cos(tilt), Math.sin(tilt)*Math.sin(ang)).normalize();
+    recurse(trunkTop, dir, 0.40 + Math.random()*0.10, 0.034, maxDepth-1);
+  }
+
+  return { branchList, leafAnchors, fruitAnchors };
+}
+
+function growTree(){
+  if(branchMesh){ plant.remove(branchMesh); }
+  // remove any previously-added leaf/fruit meshes (everything but the branch InstancedMesh)
+  for(let i=plant.children.length-1;i>=0;i--){
+    const c = plant.children[i];
+    if(c !== branchMesh){ plant.remove(c); if(c.geometry && c.geometry!==LEAF_GEO && c.geometry.dispose) c.geometry.dispose(); }
+  }
+
+  const { branchList, leafAnchors, fruitAnchors } = buildTreeData();
+
+  branchMesh = new THREE.InstancedMesh(BRANCH_GEO, barkMat, branchList.length);
+  branchList.forEach((b, i)=>{
+    branchMesh.setMatrixAt(i, branchMatrix(b.start, b.end, b.radius));
+  });
+  branchMesh.instanceMatrix.needsUpdate = true;
+  branchMesh.castShadow = true; branchMesh.receiveShadow = true;
+  plant.add(branchMesh);
+
+  leafAnchors.forEach(a => addLeafCluster(plant, a.pos, a.dir));
+
+  if(showFruit){
+    const palette = PALETTES[currentVariant];
+    const fruitMats = palette.fruit.map(hex => new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(hex), roughness:0.5, clearcoat:0.35,
+    }));
+    fruitAnchors.forEach(a => addFruitCluster(plant, fruitMats, a.pos, a.dir));
+  }
+}
+
+function growPlant(variant){
+  currentVariant = variant;
+  const p = PALETTES[variant];
+  leafMat.color = new THREE.Color(p.leaf);
+  growTree();
+}
+growPlant('ripening');
+
+
+/* ============================= CAMERA ORBIT ============================= */
+let radius = 5.4, theta = 0.55, phi = 1.22;
+const target = new THREE.Vector3(0, 0.95, 0);
+let isDragging = false, lastX = 0, lastY = 0;
+let velTheta = 0, velPhi = 0;
+let autoRotate = false;
+
+function updateCamera(){
+  phi = Math.min(Math.max(phi, 0.32), 1.48);
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+function hideHint(){ document.getElementById('hint').classList.add('hidden'); }
+
+container.addEventListener('pointerdown', e=>{
+  isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  container.classList.add('dragging'); hideHint();
+});
+window.addEventListener('pointerup', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointercancel', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velTheta = -dx*0.0055; velPhi = -dy*0.0055;
+  theta += velTheta; phi += velPhi;
+  updateCamera();
+});
+container.addEventListener('wheel', e=>{
+  e.preventDefault();
+  radius += e.deltaY*0.0034;
+  radius = Math.min(Math.max(radius, 2.5), 11.0);
+  updateCamera();
+}, { passive:false });
+
+/* ============================= UI ============================= */
+const btnAuto = document.getElementById('btnAuto');
+const btnFruit = document.getElementById('btnFruit');
+const btnRama = document.getElementById('btnRama');
+const btnKrishna = document.getElementById('btnKrishna');
+const btnDayNight = document.getElementById('btnDayNight');
+const btnReset = document.getElementById('btnReset');
+
+btnAuto.onclick = ()=>{ autoRotate = !autoRotate; btnAuto.classList.toggle('active', autoRotate); };
+btnFruit.onclick = ()=>{
+  showFruit = !showFruit;
+  btnFruit.classList.toggle('active', showFruit);
+  growTree();
+};
+btnRama.onclick = ()=>{ if(currentVariant==='ripening') return; growPlant('ripening'); btnRama.classList.add('active'); btnKrishna.classList.remove('active'); };
+btnKrishna.onclick = ()=>{ if(currentVariant==='ripe') return; growPlant('ripe'); btnKrishna.classList.add('active'); btnRama.classList.remove('active'); };
+
+let isNight = true;
+btnDayNight.onclick = ()=>{
+  isNight = !isNight;
+  scene.background = isNight ? NIGHT_SKY : DAY_SKY;
+  scene.fog.color = new THREE.Color(isNight ? 0x05060a : 0xdfe7d8);
+  key.intensity = isNight ? NIGHT_KEY_INT : DAY_KEY_INT;
+  key.color = new THREE.Color(isNight ? NIGHT_KEY_COL : DAY_KEY_COL);
+  const h = isNight ? NIGHT_HEMI : DAY_HEMI;
+  hemi.color = new THREE.Color(h[0]); hemi.groundColor = new THREE.Color(h[1]); hemi.intensity = h[2];
+  btnDayNight.textContent = isNight ? 'Night' : 'Day';
+};
+
+btnReset.onclick = ()=>{ theta = 0.55; phi = 1.22; radius = 5.4; velTheta = 0; velPhi = 0; updateCamera(); };
+
+/* ============================= ANIMATE ============================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if(!isDragging){
+    velTheta *= 0.9; velPhi *= 0.9;
+    theta += velTheta; phi += velPhi;
+    if(autoRotate) theta += dt*0.14;
+    updateCamera();
+  }
+
+  plant.rotation.z = Math.sin(t*0.18) * 0.012;
+  plant.rotation.x = Math.sin(t*0.14 + 1.4) * 0.008;
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>

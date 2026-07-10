@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Amla — Indian Gooseberry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,400..500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#0a0d07;
+    --brass:#c9a15c;
+    --brass-soft: rgba(201,161,92,0.85);
+    --paper:#efe9db;
+    --paper-dim:#a9a390;
+    --glass: rgba(18,22,14,0.58);
+    --glass-border: rgba(201,161,92,0.25);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--ink);overflow:hidden;font-family:'Manrope',sans-serif;}
+  #scene{position:fixed;inset:0;cursor:grab;touch-action:none;}
+  #scene.dragging{cursor:grabbing;}
+  canvas{display:block;outline:none;}
+
+  #hud-top{
+    position:fixed; top:26px; left:28px; color:var(--paper);
+    user-select:none; pointer-events:none;
+  }
+  .eyebrow{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--brass-soft); margin-bottom:6px; font-weight:600;
+  }
+  h1.title{
+    font-family:'Fraunces', serif; font-weight:500; font-style:italic;
+    font-size:34px; margin:0; color:var(--paper); letter-spacing:.01em;
+  }
+  .sub{
+    font-size:12px; color:var(--paper-dim); margin-top:4px; max-width:250px; line-height:1.5;
+  }
+
+  #hint{
+    position:fixed; bottom:92px; left:50%; transform:translateX(-50%);
+    font-size:12px; color:var(--paper-dim); letter-spacing:.03em;
+    opacity:1; transition:opacity .7s ease; pointer-events:none; user-select:none;
+    text-align:center; white-space:nowrap;
+  }
+  #hint.hidden{opacity:0;}
+
+  #dock{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:6px;
+    background:var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-radius:999px; padding:6px; box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    max-width:92vw; overflow-x:auto;
+  }
+  .divider{width:1px; height:20px; background:var(--glass-border); margin:0 2px; flex:0 0 auto;}
+  button.ctl{
+    font-family:'Manrope',sans-serif; font-size:12px; font-weight:600;
+    color:var(--paper); background:transparent; border:none;
+    padding:9px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;
+    transition:background .2s, color .2s; flex:0 0 auto;
+  }
+  button.ctl:hover{ background:rgba(255,255,255,0.06); }
+  button.ctl.active{ background:var(--brass); color:#241a0c; }
+  .variant-group{ display:flex; background:rgba(0,0,0,0.25); border-radius:999px; padding:2px; flex:0 0 auto;}
+  .variant-group button.ctl{ padding:7px 12px; }
+
+  @media (max-width:560px){
+    h1.title{font-size:26px;}
+    #hud-top{top:18px; left:18px;}
+    .sub{display:none;}
+    #dock{gap:2px;}
+    button.ctl{padding:8px 10px; font-size:11px;}
+  }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div id="hud-top">
+    <div class="eyebrow">आँवला · Phyllanthus emblica</div>
+    <h1 class="title">Amla</h1>
+    <div class="sub">Indian gooseberry — feathery pinnate leaves cradling tart jade fruit, prized in Ayurveda.</div>
+  </div>
+
+  <div id="hint">Drag to rotate · Scroll to zoom</div>
+
+  <div id="dock">
+    <button class="ctl" id="btnAuto">Auto-rotate</button>
+    <button class="ctl active" id="btnFruit">Fruit</button>
+    <div class="divider"></div>
+    <div class="variant-group">
+      <button class="ctl" id="btnYoung">Young</button>
+      <button class="ctl active" id="btnMature">Mature</button>
+    </div>
+    <div class="divider"></div>
+    <button class="ctl" id="btnDayNight">Night</button>
+    <button class="ctl" id="btnReset">Reset view</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================= SETUP ============================= */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+function skyTexture(top, bottom){
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0,0,0,256);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0,0,8,256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+const NIGHT_SKY = skyTexture('#141c10', '#040503');
+const DAY_SKY   = skyTexture('#c9dfd9', '#efe6c9');
+scene.background = NIGHT_SKY;
+scene.fog = new THREE.Fog(0x05060a, 6.2, 18);
+
+camera.position.set(3.5, 2.3, 4.4);
+
+/* ============================= LIGHTS ============================= */
+const hemi = new THREE.HemisphereLight(0x8fae7c, 0x1b1408, 0.68);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffd9a6, 1.35);
+key.position.set(3.1, 5.3, 2.4);
+key.castShadow = true;
+key.shadow.mapSize.set(1024,1024);
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 13;
+key.shadow.camera.left = -3.4; key.shadow.camera.right = 3.4;
+key.shadow.camera.top = 3.1; key.shadow.camera.bottom = -1.4;
+key.shadow.bias = -0.0025;
+key.shadow.radius = 4;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7fa3ff, 0.22);
+rim.position.set(-3.2, 2.2, -2.4);
+scene.add(rim);
+
+const fill = new THREE.PointLight(0xffb35c, 0.6, 7, 2);
+fill.position.set(-1.2, 0.8, 1.6);
+scene.add(fill);
+
+const NIGHT_KEY_INT = 1.35, DAY_KEY_INT = 1.75;
+const NIGHT_KEY_COL = 0xffd9a6, DAY_KEY_COL = 0xfff6e2;
+const NIGHT_HEMI = [0x8fae7c, 0x1b1408, 0.68];
+const DAY_HEMI   = [0xbfe0d8, 0x8a7550, 0.95];
+
+/* ============================= TEXTURES ============================= */
+function noiseCanvas(w,h,base,speckle,count,alpha){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = base; ctx.fillRect(0,0,w,h);
+  for(let i=0;i<count;i++){
+    ctx.fillStyle = speckle[Math.floor(Math.random()*speckle.length)];
+    ctx.globalAlpha = alpha*(0.4+Math.random()*0.6);
+    const x=Math.random()*w, y=Math.random()*h, r=1+Math.random()*(w*0.02);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+const soilCanvas = noiseCanvas(256,256,'#231409', ['#3a2414','#160c05','#4a3220','#1c1108'], 900, 0.55);
+const soilTex = new THREE.CanvasTexture(soilCanvas);
+soilTex.wrapS = soilTex.wrapT = THREE.RepeatWrapping; soilTex.repeat.set(3,3);
+
+/* ============================= GROUND ============================= */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(3.8, 72),
+  new THREE.MeshStandardMaterial({ color:0x2a2116, roughness:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -0.001;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const soilMound = new THREE.Mesh(
+  new THREE.SphereGeometry(0.34, 24, 12, 0, Math.PI*2, 0, Math.PI/2),
+  new THREE.MeshStandardMaterial({ map: soilTex, roughness:1 })
+);
+soilMound.scale.set(1, 0.22, 1);
+soilMound.position.y = 0.0;
+soilMound.receiveShadow = true;
+scene.add(soilMound);
+
+/* ============================= LEAFLET + FRUIT GEOMETRY ============================= */
+function makeLeafletGeometry(len, wid){
+  const shape = new THREE.Shape();
+  const nSeg = 10;
+  const right = [];
+  for(let i=0;i<=nSeg;i++){
+    const t = i/nSeg;
+    const y = t*len;
+    const r = (wid/2) * Math.sin(Math.PI*Math.pow(t, 0.9));
+    right.push(new THREE.Vector2(Math.max(r,0), y));
+  }
+  shape.moveTo(0,0);
+  for(const p of right) shape.lineTo(p.x, p.y);
+  for(let i=nSeg;i>=0;i--) shape.lineTo(-right[i].x, right[i].y);
+  shape.lineTo(0,0);
+  const geo = new THREE.ShapeGeometry(shape, 4);
+  const pos = geo.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i);
+    const curl = Math.sin((y/len)*Math.PI*0.5) * len*0.10;
+    pos.setZ(i, curl);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+const LEAFLET_GEO = makeLeafletGeometry(0.046, 0.016);
+
+function makeFruitGeometry(r){
+  const geo = new THREE.SphereGeometry(r, 12, 10);
+  const pos = geo.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i);
+    const theta = Math.atan2(z,x);
+    const lobe = 1 + Math.cos(theta*6)*0.035;
+    pos.setX(i, x*lobe); pos.setZ(i, z*lobe);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+const FRUIT_GEO = makeFruitGeometry(0.026);
+
+/* ============================= MATERIALS ============================= */
+const barkMat = new THREE.MeshStandardMaterial({ color:0x6f5c46, roughness:0.88 });
+const rachisMat = new THREE.MeshStandardMaterial({ color:0x93a35c, roughness:0.55 });
+const leafMats = ['#5f8f3e', '#71a34a', '#4d7834'].map(hex => new THREE.MeshStandardMaterial({
+  color: new THREE.Color(hex), roughness:0.55, side: THREE.DoubleSide
+}));
+const fruitMats = ['#c9d873', '#bcd05f', '#d8e08a'].map(hex => new THREE.MeshPhysicalMaterial({
+  color: new THREE.Color(hex), roughness:0.4, clearcoat:0.45, clearcoatRoughness:0.25
+}));
+
+/* ============================= PLANT BUILDER ============================= */
+const plant = new THREE.Group();
+plant.position.y = 0;
+plant.scale.setScalar(1.25);
+scene.add(plant);
+
+let currentVariant = 'mature';
+let showFruit = true;
+
+const SHARED_GEOMETRIES = new Set([LEAFLET_GEO, FRUIT_GEO]);
+function disposeGroup(group){
+  group.traverse(obj=>{
+    if(obj.isMesh){
+      if(Array.isArray(obj.material)){ obj.material.forEach(m=>{ if(m.dispose) m.dispose(); }); }
+      if(obj.geometry && !SHARED_GEOMETRIES.has(obj.geometry) && obj.geometry.dispose){
+        obj.geometry.dispose();
+      }
+    }
+  });
+  while(group.children.length) group.remove(group.children[0]);
+}
+
+function addLeafletsAlongRachis(rachisLen, count, list){
+  for(let i=0;i<count;i++){
+    const t = 0.08 + (count>1 ? (i/(count-1)) : 0) * 0.86;
+    const y = t*rachisLen;
+    const side = (i%2===0) ? 1 : -1;
+    const outward = new THREE.Vector3(side, -0.12 - t*0.30, (Math.random()-0.5)*0.12).normalize();
+    const pos = new THREE.Vector3(0, y, 0);
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), outward);
+    const scale = (0.8 + Math.random()*0.3) * (1 - t*0.2);
+    list.push({ pos, quat, scale });
+  }
+}
+
+function buildFrond(attachPos, outwardDir, rachisLen, leafletCount, group){
+  const pivot = new THREE.Group();
+  pivot.position.copy(attachPos);
+  pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), outwardDir.clone().normalize());
+  pivot.rotateX(-0.30 - Math.random()*0.25);
+
+  const rachisGeo = new THREE.CylinderGeometry(0.0015, 0.0032, rachisLen, 5);
+  const rachis = new THREE.Mesh(rachisGeo, rachisMat);
+  rachis.position.set(0, rachisLen/2, 0);
+  rachis.castShadow = true;
+  pivot.add(rachis);
+
+  const transforms = [];
+  addLeafletsAlongRachis(rachisLen, leafletCount, transforms);
+  const leafMat = leafMats[Math.floor(Math.random()*leafMats.length)];
+  const instanced = new THREE.InstancedMesh(LEAFLET_GEO, leafMat, transforms.length);
+  const dummy = new THREE.Object3D();
+  transforms.forEach((tr, i)=>{
+    dummy.position.copy(tr.pos);
+    dummy.quaternion.copy(tr.quat);
+    dummy.scale.setScalar(tr.scale);
+    dummy.updateMatrix();
+    instanced.setMatrixAt(i, dummy.matrix);
+  });
+  instanced.instanceMatrix.needsUpdate = true;
+  instanced.castShadow = true;
+  pivot.add(instanced);
+
+  pivot.userData.sway = true;
+  pivot.userData.phase = Math.random()*Math.PI*2;
+  pivot.userData.swayAmt = 0.7 + Math.random()*0.9;
+  pivot.userData.baseQuat = pivot.quaternion.clone();
+  group.add(pivot);
+}
+
+function buildBranch(startPos, startDir, segments, segLen0, segTaper, radius0, radiusTaper, group, opts, fruitList){
+  let pos = startPos.clone();
+  let dir = startDir.clone().normalize();
+  let radius = radius0, segLen = segLen0;
+
+  for(let i=0;i<segments;i++){
+    const nextRadius = Math.max(radius*radiusTaper, 0.0035);
+    const cyl = new THREE.CylinderGeometry(nextRadius, radius, segLen, 6);
+    const mesh = new THREE.Mesh(cyl, barkMat);
+    const mid = pos.clone().addScaledVector(dir, segLen/2);
+    mesh.position.copy(mid);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
+
+    pos.addScaledVector(dir, segLen);
+    radius = nextRadius; segLen *= segTaper;
+
+    let axisA = new THREE.Vector3(1,0,0);
+    if(Math.abs(dir.dot(axisA)) > 0.9) axisA.set(0,0,1);
+    const perp1 = new THREE.Vector3().crossVectors(dir, axisA).normalize();
+    const perp2 = new THREE.Vector3().crossVectors(dir, perp1).normalize();
+
+    if(i >= opts.twigStart && Math.random() < opts.twigChance){
+      const side = Math.random()<0.5 ? perp1 : perp2;
+      const sway = (Math.random()<0.5?1:-1);
+      const twigDir = dir.clone().multiplyScalar(0.3)
+        .addScaledVector(side, sway*0.95)
+        .addScaledVector(new THREE.Vector3(0,-0.35,0), 1)
+        .normalize();
+      for(let f=0; f<opts.frondsPerTwig; f++){
+        const spread = new THREE.Vector3((Math.random()-0.5)*0.55,(Math.random()-0.5)*0.3,(Math.random()-0.5)*0.55);
+        const fDir = twigDir.clone().add(spread).normalize();
+        buildFrond(pos.clone(), fDir, opts.rachisLen*(0.8+Math.random()*0.4), opts.leafletCount, group);
+      }
+    }
+
+    if(showFruit && i >= opts.fruitStart && Math.random() < opts.fruitChance){
+      fruitList.push(pos.clone());
+    }
+
+    const turn = new THREE.Vector3((Math.random()-0.5)*0.34,(Math.random()-0.5)*0.12,(Math.random()-0.5)*0.34);
+    dir.add(turn).normalize();
+    dir.y = Math.min(Math.max(dir.y, opts.minY), opts.maxY);
+    dir.normalize();
+  }
+  return { endPos: pos, endDir: dir };
+}
+
+function growPlant(variant){
+  disposeGroup(plant);
+  currentVariant = variant;
+  const mature = variant === 'mature';
+
+  const fruitList = [];
+
+  // trunk
+  const trunkSegs = 3;
+  const trunk = buildBranch(
+    new THREE.Vector3(0,0,0), new THREE.Vector3(0,1,0),
+    trunkSegs, 0.135, 0.9, 0.036, 0.86,
+    plant, { twigStart: 99, twigChance: 0, fruitStart: 99, fruitChance: 0, minY: 0.85, maxY: 1.0 },
+    fruitList
+  );
+
+  const branchCount = mature ? 8 : 6;
+  for(let b=0; b<branchCount; b++){
+    const ang = (b/branchCount)*Math.PI*2 + Math.random()*0.5;
+    const upBias = 0.30 + Math.random()*0.28;
+    const outDir = new THREE.Vector3(Math.cos(ang), upBias, Math.sin(ang)).normalize();
+    buildBranch(
+      trunk.endPos.clone(), outDir,
+      mature ? 13 : 10, 0.110, 0.93, 0.0135, 0.89,
+      plant,
+      {
+        twigStart: 1, twigChance: mature ? 0.58 : 0.46,
+        fruitStart: 3, fruitChance: mature ? 0.20 : 0.11,
+        minY: -0.18, maxY: 0.72,
+        frondsPerTwig: mature ? 4 : 3,
+        rachisLen: mature ? 0.42 : 0.33,
+        leafletCount: mature ? 30 : 22,
+      },
+      fruitList
+    );
+  }
+
+  if(showFruit){
+    fruitList.forEach(p=>{
+      const mat = fruitMats[Math.floor(Math.random()*fruitMats.length)];
+      const fruit = new THREE.Mesh(FRUIT_GEO, mat);
+      fruit.position.copy(p).addScaledVector(new THREE.Vector3((Math.random()-0.5),(Math.random()-0.5),(Math.random()-0.5)).normalize(), 0.02);
+      const s = 0.75 + Math.random()*0.55;
+      fruit.scale.setScalar(s);
+      fruit.rotation.set(Math.random()*Math.PI, Math.random()*Math.PI, Math.random()*Math.PI);
+      fruit.castShadow = true;
+      plant.add(fruit);
+    });
+  }
+}
+growPlant('mature');
+
+/* ============================= CAMERA ORBIT ============================= */
+let radius = 5.8, theta = 0.55, phi = 1.2;
+const target = new THREE.Vector3(0, 0.68, 0);
+let isDragging = false, lastX = 0, lastY = 0;
+let velTheta = 0, velPhi = 0;
+let autoRotate = false;
+
+function updateCamera(){
+  phi = Math.min(Math.max(phi, 0.32), 1.48);
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+function hideHint(){ document.getElementById('hint').classList.add('hidden'); }
+
+container.addEventListener('pointerdown', e=>{
+  isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  container.classList.add('dragging'); hideHint();
+});
+window.addEventListener('pointerup', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointercancel', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velTheta = -dx*0.0055; velPhi = -dy*0.0055;
+  theta += velTheta; phi += velPhi;
+  updateCamera();
+});
+container.addEventListener('wheel', e=>{
+  e.preventDefault();
+  radius += e.deltaY*0.0026;
+  radius = Math.min(Math.max(radius, 2.6), 9.8);
+  updateCamera();
+}, { passive:false });
+
+/* ============================= UI ============================= */
+const btnAuto = document.getElementById('btnAuto');
+const btnFruit = document.getElementById('btnFruit');
+const btnYoung = document.getElementById('btnYoung');
+const btnMature = document.getElementById('btnMature');
+const btnDayNight = document.getElementById('btnDayNight');
+const btnReset = document.getElementById('btnReset');
+
+btnAuto.onclick = ()=>{ autoRotate = !autoRotate; btnAuto.classList.toggle('active', autoRotate); };
+btnFruit.onclick = ()=>{ showFruit = !showFruit; btnFruit.classList.toggle('active', showFruit); growPlant(currentVariant); };
+btnYoung.onclick = ()=>{ if(currentVariant==='young') return; growPlant('young'); btnYoung.classList.add('active'); btnMature.classList.remove('active'); };
+btnMature.onclick = ()=>{ if(currentVariant==='mature') return; growPlant('mature'); btnMature.classList.add('active'); btnYoung.classList.remove('active'); };
+
+let isNight = true;
+btnDayNight.onclick = ()=>{
+  isNight = !isNight;
+  scene.background = isNight ? NIGHT_SKY : DAY_SKY;
+  scene.fog.color = new THREE.Color(isNight ? 0x05060a : 0xdfe7d8);
+  key.intensity = isNight ? NIGHT_KEY_INT : DAY_KEY_INT;
+  key.color = new THREE.Color(isNight ? NIGHT_KEY_COL : DAY_KEY_COL);
+  const h = isNight ? NIGHT_HEMI : DAY_HEMI;
+  hemi.color = new THREE.Color(h[0]); hemi.groundColor = new THREE.Color(h[1]); hemi.intensity = h[2];
+  btnDayNight.textContent = isNight ? 'Night' : 'Day';
+};
+
+btnReset.onclick = ()=>{ theta = 0.55; phi = 1.2; radius = 5.8; velTheta = 0; velPhi = 0; updateCamera(); };
+
+/* ============================= ANIMATE ============================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if(!isDragging){
+    velTheta *= 0.9; velPhi *= 0.9;
+    theta += velTheta; phi += velPhi;
+    if(autoRotate) theta += dt*0.16;
+    updateCamera();
+  }
+
+  plant.rotation.z = Math.sin(t*0.2) * 0.016;
+  plant.rotation.x = Math.sin(t*0.15 + 1.4) * 0.009;
+
+  plant.traverse(obj=>{
+    if(obj.userData && obj.userData.sway){
+      const s = Math.sin(t*0.6 + obj.userData.phase) * 0.10 * obj.userData.swayAmt
+              + Math.sin(t*1.5 + obj.userData.phase*1.6) * 0.04 * obj.userData.swayAmt;
+      obj.quaternion.copy(obj.userData.baseQuat);
+      obj.rotateZ(s);
+    }
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>

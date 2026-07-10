@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Neem — Medicinal Tree</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,400..500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#0a0d07;
+    --brass:#c9a15c;
+    --brass-soft: rgba(201,161,92,0.85);
+    --paper:#efe9db;
+    --paper-dim:#a9a390;
+    --glass: rgba(18,22,14,0.58);
+    --glass-border: rgba(201,161,92,0.25);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--ink);overflow:hidden;font-family:'Manrope',sans-serif;}
+  #scene{position:fixed;inset:0;cursor:grab;touch-action:none;}
+  #scene.dragging{cursor:grabbing;}
+  canvas{display:block;outline:none;}
+
+  #hud-top{
+    position:fixed; top:26px; left:28px; color:var(--paper);
+    user-select:none; pointer-events:none;
+  }
+  .eyebrow{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--brass-soft); margin-bottom:6px; font-weight:600;
+  }
+  h1.title{
+    font-family:'Fraunces', serif; font-weight:500; font-style:italic;
+    font-size:34px; margin:0; color:var(--paper); letter-spacing:.01em;
+  }
+  .sub{
+    font-size:12px; color:var(--paper-dim); margin-top:4px; max-width:250px; line-height:1.5;
+  }
+
+  #hint{
+    position:fixed; bottom:92px; left:50%; transform:translateX(-50%);
+    font-size:12px; color:var(--paper-dim); letter-spacing:.03em;
+    opacity:1; transition:opacity .7s ease; pointer-events:none; user-select:none;
+    text-align:center; white-space:nowrap;
+  }
+  #hint.hidden{opacity:0;}
+
+  #dock{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:6px;
+    background:var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-radius:999px; padding:6px; box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    max-width:92vw; overflow-x:auto;
+  }
+  .divider{width:1px; height:20px; background:var(--glass-border); margin:0 2px; flex:0 0 auto;}
+  button.ctl{
+    font-family:'Manrope',sans-serif; font-size:12px; font-weight:600;
+    color:var(--paper); background:transparent; border:none;
+    padding:9px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;
+    transition:background .2s, color .2s; flex:0 0 auto;
+  }
+  button.ctl:hover{ background:rgba(255,255,255,0.06); }
+  button.ctl.active{ background:var(--brass); color:#241a0c; }
+  .variant-group{ display:flex; background:rgba(0,0,0,0.25); border-radius:999px; padding:2px; flex:0 0 auto;}
+  .variant-group button.ctl{ padding:7px 12px; }
+
+  @media (max-width:560px){
+    h1.title{font-size:26px;}
+    #hud-top{top:18px; left:18px;}
+    .sub{display:none;}
+    #dock{gap:2px;}
+    button.ctl{padding:8px 10px; font-size:11px;}
+  }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div id="hud-top">
+    <div class="eyebrow">नीम · Azadirachta indica</div>
+    <h1 class="title">Neem</h1>
+    <div class="sub">A young sapling with dense, feathery pinnate foliage — revered across India as "the village pharmacy".</div>
+  </div>
+
+  <div id="hint">Drag to rotate · Scroll to zoom</div>
+
+  <div id="dock">
+    <button class="ctl" id="btnAuto">Auto-rotate</button>
+    <button class="ctl active" id="btnBloom">Bloom</button>
+    <div class="divider"></div>
+    <div class="variant-group">
+      <button class="ctl active" id="btnMature">Mature</button>
+      <button class="ctl" id="btnYoung">New growth</button>
+    </div>
+    <div class="divider"></div>
+    <button class="ctl" id="btnDayNight">Night</button>
+    <button class="ctl" id="btnReset">Reset view</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================= SETUP ============================= */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+function skyTexture(top, bottom){
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0,0,0,256);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0,0,8,256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+const NIGHT_SKY = skyTexture('#141c10', '#040503');
+const DAY_SKY   = skyTexture('#c9dfd9', '#efe6c9');
+scene.background = NIGHT_SKY;
+scene.fog = new THREE.Fog(0x05060a, 6, 17);
+
+camera.position.set(3.1, 2.1, 4.0);
+
+/* ============================= LIGHTS ============================= */
+const hemi = new THREE.HemisphereLight(0x8fae7c, 0x1b1408, 0.68);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffd9a6, 1.35);
+key.position.set(2.6, 4.9, 2.1);
+key.castShadow = true;
+key.shadow.mapSize.set(1024,1024);
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 12;
+key.shadow.camera.left = -2.8; key.shadow.camera.right = 2.8;
+key.shadow.camera.top = 3.4; key.shadow.camera.bottom = -1.2;
+key.shadow.bias = -0.0025;
+key.shadow.radius = 4;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7fa3ff, 0.22);
+rim.position.set(-3, 2.5, -2.4);
+scene.add(rim);
+
+const fill = new THREE.PointLight(0xffb35c, 0.6, 6, 2);
+fill.position.set(-1.1, 1.0, 1.5);
+scene.add(fill);
+
+const NIGHT_KEY_INT = 1.35, DAY_KEY_INT = 1.75;
+const NIGHT_KEY_COL = 0xffd9a6, DAY_KEY_COL = 0xfff6e2;
+const NIGHT_HEMI = [0x8fae7c, 0x1b1408, 0.68];
+const DAY_HEMI   = [0xbfe0d8, 0x8a7550, 0.95];
+
+/* ============================= TEXTURES ============================= */
+function noiseCanvas(w,h,base,speckle,count,alpha){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = base; ctx.fillRect(0,0,w,h);
+  for(let i=0;i<count;i++){
+    ctx.fillStyle = speckle[Math.floor(Math.random()*speckle.length)];
+    ctx.globalAlpha = alpha*(0.4+Math.random()*0.6);
+    const x=Math.random()*w, y=Math.random()*h, r=1+Math.random()*(w*0.02);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+const soilCanvas = noiseCanvas(256,256,'#3a2513', ['#4f321a','#2a190c','#5e3f22','#231407'], 1100, 0.55);
+const soilTex = new THREE.CanvasTexture(soilCanvas);
+soilTex.wrapS = soilTex.wrapT = THREE.RepeatWrapping; soilTex.repeat.set(5,5);
+
+const moundCanvas = noiseCanvas(128,128,'#432b16', ['#573a1e','#2e1c0d','#674620'], 400, 0.5);
+const moundTex = new THREE.CanvasTexture(moundCanvas);
+moundTex.wrapS = moundTex.wrapT = THREE.RepeatWrapping; moundTex.repeat.set(2,2);
+
+/* ============================= GROUND (planted directly in soil) ============================= */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(3.6, 72),
+  new THREE.MeshStandardMaterial({ map: soilTex, roughness:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -0.001;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// A low dirt mound around the base of the stem, like a freshly planted sapling.
+const mound = new THREE.Mesh(
+  new THREE.SphereGeometry(0.32, 24, 12, 0, Math.PI*2, 0, Math.PI*0.42),
+  new THREE.MeshStandardMaterial({ map: moundTex, roughness:1 })
+);
+mound.scale.set(1, 0.42, 1);
+mound.position.y = 0.01;
+mound.receiveShadow = true; mound.castShadow = true;
+scene.add(mound);
+
+// scattered dry grass blades on the ground for a little life
+const grassMat = new THREE.MeshStandardMaterial({ color:0x8a9a4a, roughness:0.8, side:THREE.DoubleSide });
+function scatterGrass(){
+  const group = new THREE.Group();
+  for(let i=0;i<40;i++){
+    const ang = Math.random()*Math.PI*2;
+    const dist = 0.45 + Math.random()*2.2;
+    const h = 0.03 + Math.random()*0.05;
+    const blade = new THREE.Mesh(new THREE.PlaneGeometry(0.006, h), grassMat);
+    blade.position.set(Math.cos(ang)*dist, h/2, Math.sin(ang)*dist);
+    blade.rotation.y = Math.random()*Math.PI;
+    blade.rotation.x = (Math.random()-0.5)*0.3;
+    blade.castShadow = false; blade.receiveShadow = true;
+    group.add(blade);
+  }
+  return group;
+}
+scene.add(scatterGrass());
+
+/* ============================= LEAFLET GEOMETRY ============================= */
+function makeLeafletShape(len, wid){
+  // Slender, sickle-curved, finely serrated lanceolate leaflet with an asymmetric base.
+  const shape = new THREE.Shape();
+  const nSeg = 30;
+  const right = [];
+  const left = [];
+  for(let i=0;i<=nSeg;i++){
+    const t = i/nSeg;
+    const y = t*len;
+    const taper = Math.sin(Math.PI*Math.pow(t, 0.5));
+    let r = (wid/2) * taper;
+    let l = (wid/2) * taper * 0.72; // asymmetric: one side narrower near the base
+    if(t > 0.06 && t < 0.95){
+      const tooth = Math.sin(t*Math.PI*26) * wid*0.02;
+      r += tooth; l += tooth;
+    }
+    right.push(new THREE.Vector2(Math.max(r,0), y));
+    left.push(new THREE.Vector2(-Math.max(l,0), y));
+  }
+  shape.moveTo(0,0);
+  for(const p of right) shape.lineTo(p.x, p.y);
+  for(let i=nSeg;i>=0;i--) shape.lineTo(left[i].x, left[i].y);
+  shape.lineTo(0,0);
+  return shape;
+}
+
+function makeLeafletGeometry(len, wid, thickness){
+  const shape = makeLeafletShape(len, wid);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness, bevelEnabled: true, bevelThickness: thickness*0.3,
+    bevelSize: wid*0.02, bevelSegments: 1, steps: 1, curveSegments: 5
+  });
+  geo.translate(0, 0, -thickness/2);
+  const pos = geo.attributes.position;
+  const colors = [];
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const tt = Math.min(1, y/len);
+    const curveZ = Math.sin(tt*Math.PI*0.5)*len*0.10;
+    pos.setZ(i, z + curveZ);
+    const midrib = Math.max(0, 1-Math.abs(x)/(wid*0.14))*0.18;
+    const speckle = Math.random()<0.04 ? 0.15+Math.random()*0.15 : 0;
+    const shade = 0.7 + Math.random()*0.14 + midrib + speckle;
+    colors.push(shade, shade, shade);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const LEAFLET_GEO = makeLeafletGeometry(0.075, 0.02, 0.0035);
+
+const PALETTES = {
+  mature: { leaf: ['#2e5322', '#25451c', '#1c3714'] },
+  young:  { leaf: ['#7f9c3f', '#8fae4c', '#6c8c38'] },
+};
+const NEW_GROWTH_COLORS = ['#9aa84a', '#a68a4a', '#8c5c3a'];
+
+function buildLeafMaterials(colors){
+  return colors.map(hex => new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(hex),
+    vertexColors: true,
+    roughness: 0.4,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.3,
+    side: THREE.DoubleSide,
+  }));
+}
+
+const RACHIS_MAT = new THREE.MeshStandardMaterial({ color:0x6b7a3c, roughness:0.6 });
+const STEM_MAT = new THREE.MeshStandardMaterial({ color:0x5c4a34, roughness:0.85 });
+const FLOWER_MAT = new THREE.MeshStandardMaterial({ color:0xf7f4e8, roughness:0.5, emissive:0x332f1a, emissiveIntensity:0.08 });
+const FLOWER_CENTER_MAT = new THREE.MeshStandardMaterial({ color:0xe0c058, roughness:0.5 });
+
+/* ============================= COMPOUND LEAF ============================= */
+function buildCompoundLeaf(leafMats, sizeMul){
+  const group = new THREE.Group();
+  const len = (0.30 + Math.random()*0.10) * sizeMul;
+  const nPairs = 10 + Math.floor(Math.random()*5);
+  const mat = leafMats[Math.floor(Math.random()*leafMats.length)];
+
+  const rachisPts = [];
+  for(let i=0;i<=nPairs+1;i++){
+    const t = i/(nPairs+1);
+    const y = t*len;
+    const droop = Math.pow(t,1.7)*len*0.24;
+    rachisPts.push(new THREE.Vector3(0, y, -droop));
+  }
+  const curve = new THREE.CatmullRomCurve3(rachisPts);
+  const rachisGeo = new THREE.TubeGeometry(curve, 18, 0.0022*sizeMul, 5, false);
+  const rachis = new THREE.Mesh(rachisGeo, RACHIS_MAT);
+  rachis.castShadow = true;
+  group.add(rachis);
+
+  for(let i=1;i<=nPairs;i++){
+    const t = i/(nPairs+1);
+    const pos = curve.getPoint(t);
+    const bell = Math.sin(Math.PI*Math.min(t*1.05,1));
+    const s = (0.45 + bell*0.7) * sizeMul;
+    [-1,1].forEach(side=>{
+      const leaflet = new THREE.Mesh(LEAFLET_GEO, mat);
+      leaflet.position.copy(pos).addScaledVector(new THREE.Vector3(side,0,0), 0.006);
+      const outDir = new THREE.Vector3(side*0.82, -0.18, 0.4).normalize();
+      leaflet.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), outDir);
+      leaflet.rotateZ(side*(Math.random()*0.18));
+      leaflet.scale.setScalar(s);
+      leaflet.castShadow = true; leaflet.receiveShadow = true;
+      group.add(leaflet);
+    });
+  }
+  // terminal leaflet
+  const tip = curve.getPoint(1);
+  const tanDir = curve.getTangent(0.97).clone().normalize();
+  const term = new THREE.Mesh(LEAFLET_GEO, mat);
+  term.position.copy(tip).add(tanDir.clone().multiplyScalar(0.01));
+  term.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), tanDir);
+  term.scale.setScalar(0.6*sizeMul);
+  term.castShadow = true; term.receiveShadow = true;
+  group.add(term);
+
+  return group;
+}
+
+function buildFlowerCluster(){
+  const group = new THREE.Group();
+  const n = 8 + Math.floor(Math.random()*6);
+  for(let i=0;i<n;i++){
+    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 6, 5), FLOWER_MAT);
+    const ang = Math.random()*Math.PI*2;
+    const drop = Math.random()*0.06;
+    petal.position.set(Math.cos(ang)*0.02*Math.random(), -drop, Math.sin(ang)*0.02*Math.random());
+    petal.castShadow = true;
+    group.add(petal);
+    if(Math.random()<0.5){
+      const center = new THREE.Mesh(new THREE.SphereGeometry(0.002, 5, 4), FLOWER_CENTER_MAT);
+      center.position.copy(petal.position);
+      group.add(center);
+    }
+  }
+  const stemMat = RACHIS_MAT;
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.0015,0.002,0.06,4), stemMat);
+  stem.position.y = -0.03;
+  group.add(stem);
+  return group;
+}
+
+/* ============================= SAPLING BUILDER ============================= */
+const plant = new THREE.Group();
+plant.position.y = 0.02;
+scene.add(plant);
+
+let currentVariant = 'mature';
+let showBloom = true;
+
+const SHARED_GEOMETRIES = new Set([LEAFLET_GEO]);
+function disposeGroup(group){
+  group.traverse(obj=>{
+    if(obj.isMesh){
+      if(Array.isArray(obj.material)){ obj.material.forEach(m=>{ if(m.dispose && !sharedMat(m)) m.dispose(); }); }
+      else if(obj.material && obj.material.dispose && !sharedMat(obj.material)){ obj.material.dispose(); }
+      if(obj.geometry && !SHARED_GEOMETRIES.has(obj.geometry) && obj.geometry.dispose){
+        obj.geometry.dispose();
+      }
+    }
+  });
+  while(group.children.length) group.remove(group.children[0]);
+}
+function sharedMat(m){
+  return m===RACHIS_MAT || m===STEM_MAT || m===FLOWER_MAT || m===FLOWER_CENTER_MAT;
+}
+
+function buildStem(group, totalHeight){
+  const segCount = 10;
+  const segLen = totalHeight/segCount;
+  let origin = new THREE.Vector3(0,0,0);
+  let dir = new THREE.Vector3(0,1,0);
+  const nodes = [{ pos: origin.clone(), dir: dir.clone() }];
+  for(let i=0;i<segCount;i++){
+    dir = dir.clone().add(new THREE.Vector3((Math.random()-0.5)*0.10, 0, (Math.random()-0.5)*0.10)).normalize();
+    const end = origin.clone().addScaledVector(dir, segLen);
+    const mid = origin.clone().lerp(end, 0.5);
+    const tTop = (i+1)/segCount, tBot = i/segCount;
+    const rTop = Math.max(0.028*(1-tTop*0.7), 0.006);
+    const rBot = Math.max(0.028*(1-tBot*0.7), 0.008);
+    const cyl = new THREE.CylinderGeometry(rTop, rBot, segLen, 7);
+    const mesh = new THREE.Mesh(cyl, STEM_MAT);
+    mesh.position.copy(mid);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
+    nodes.push({ pos: end.clone(), dir: dir.clone() });
+    origin = end;
+  }
+  return nodes;
+}
+
+function growPlant(variant){
+  disposeGroup(plant);
+  currentVariant = variant;
+  const leafMats = buildLeafMaterials(PALETTES[variant].leaf);
+  const newGrowthMats = buildLeafMaterials(NEW_GROWTH_COLORS);
+
+  const totalHeight = 1.05 + Math.random()*0.15;
+  const nodes = buildStem(plant, totalHeight);
+
+  // Densely populate leaf attachment points along the stem (spiral phyllotaxy).
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const attachCount = 22 + Math.floor(Math.random()*5); // dense foliage
+  for(let i=0;i<attachCount;i++){
+    const t = i/(attachCount-1); // 0 = base, 1 = tip
+    const nodeIdx = Math.min(nodes.length-1, Math.floor(t*(nodes.length-1)));
+    const nodeA = nodes[nodeIdx];
+    const nodeB = nodes[Math.min(nodeIdx+1, nodes.length-1)];
+    const localT = (t*(nodes.length-1)) - nodeIdx;
+    const basePos = nodeA.pos.clone().lerp(nodeB.pos, localT);
+
+    const ang = i*golden;
+    const tiltDeg = 78 - t*55; // droop more near base, more upright near the tip
+    const tilt = tiltDeg*Math.PI/180;
+    const dir = new THREE.Vector3(
+      Math.sin(tilt)*Math.cos(ang),
+      Math.cos(tilt),
+      Math.sin(tilt)*Math.sin(ang)
+    ).normalize();
+
+    const sizeMul = 0.55 + (1-Math.abs(t-0.35)*1.1) * 0.7; // biggest leaves in the lower-middle, smaller at base and tip
+    const isNewGrowth = t > 0.86;
+    const mats = isNewGrowth ? newGrowthMats : leafMats;
+
+    const leaf = buildCompoundLeaf(mats, Math.max(sizeMul, 0.35));
+    leaf.position.copy(basePos).addScaledVector(new THREE.Vector3(0,0.006,0), 1);
+    leaf.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+    leaf.rotateY((Math.random()-0.5)*0.3);
+    leaf.userData.sway = true;
+    leaf.userData.phase = Math.random()*Math.PI*2;
+    leaf.userData.swayAmt = 0.5 + Math.random()*0.35;
+    leaf.userData.baseQuat = leaf.quaternion.clone();
+    plant.add(leaf);
+
+    if(showBloom && t > 0.35 && t < 0.85 && Math.random() < 0.22){
+      const cluster = buildFlowerCluster();
+      cluster.position.copy(basePos).addScaledVector(dir, 0.05);
+      cluster.userData.sway = true;
+      cluster.userData.phase = Math.random()*Math.PI*2;
+      cluster.userData.swayAmt = 0.6;
+      cluster.userData.baseQuat = cluster.quaternion.clone();
+      plant.add(cluster);
+    }
+  }
+}
+growPlant('mature');
+
+/* ============================= CAMERA ORBIT ============================= */
+let radius = 4.4, theta = 0.55, phi = 1.2;
+const target = new THREE.Vector3(0, 0.9, 0);
+let isDragging = false, lastX = 0, lastY = 0;
+let velTheta = 0, velPhi = 0;
+let autoRotate = false;
+
+function updateCamera(){
+  phi = Math.min(Math.max(phi, 0.32), 1.48);
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+function hideHint(){ document.getElementById('hint').classList.add('hidden'); }
+
+container.addEventListener('pointerdown', e=>{
+  isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  container.classList.add('dragging'); hideHint();
+});
+window.addEventListener('pointerup', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointercancel', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velTheta = -dx*0.0055; velPhi = -dy*0.0055;
+  theta += velTheta; phi += velPhi;
+  updateCamera();
+});
+container.addEventListener('wheel', e=>{
+  e.preventDefault();
+  radius += e.deltaY*0.0028;
+  radius = Math.min(Math.max(radius, 1.9), 8.5);
+  updateCamera();
+}, { passive:false });
+
+/* ============================= UI ============================= */
+const btnAuto = document.getElementById('btnAuto');
+const btnBloom = document.getElementById('btnBloom');
+const btnMature = document.getElementById('btnMature');
+const btnYoung = document.getElementById('btnYoung');
+const btnDayNight = document.getElementById('btnDayNight');
+const btnReset = document.getElementById('btnReset');
+
+btnAuto.onclick = ()=>{ autoRotate = !autoRotate; btnAuto.classList.toggle('active', autoRotate); };
+btnBloom.onclick = ()=>{ showBloom = !showBloom; btnBloom.classList.toggle('active', showBloom); growPlant(currentVariant); };
+btnMature.onclick = ()=>{ if(currentVariant==='mature') return; growPlant('mature'); btnMature.classList.add('active'); btnYoung.classList.remove('active'); };
+btnYoung.onclick = ()=>{ if(currentVariant==='young') return; growPlant('young'); btnYoung.classList.add('active'); btnMature.classList.remove('active'); };
+
+let isNight = true;
+btnDayNight.onclick = ()=>{
+  isNight = !isNight;
+  scene.background = isNight ? NIGHT_SKY : DAY_SKY;
+  scene.fog.color = new THREE.Color(isNight ? 0x05060a : 0xdfe7d8);
+  key.intensity = isNight ? NIGHT_KEY_INT : DAY_KEY_INT;
+  key.color = new THREE.Color(isNight ? NIGHT_KEY_COL : DAY_KEY_COL);
+  const h = isNight ? NIGHT_HEMI : DAY_HEMI;
+  hemi.color = new THREE.Color(h[0]); hemi.groundColor = new THREE.Color(h[1]); hemi.intensity = h[2];
+  btnDayNight.textContent = isNight ? 'Night' : 'Day';
+};
+
+btnReset.onclick = ()=>{ theta = 0.55; phi = 1.2; radius = 4.4; velTheta = 0; velPhi = 0; updateCamera(); };
+
+/* ============================= ANIMATE ============================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if(!isDragging){
+    velTheta *= 0.9; velPhi *= 0.9;
+    theta += velTheta; phi += velPhi;
+    if(autoRotate) theta += dt*0.16;
+    updateCamera();
+  }
+
+  plant.rotation.z = Math.sin(t*0.22) * 0.016;
+  plant.rotation.x = Math.sin(t*0.17 + 1.4) * 0.009;
+
+  plant.traverse(obj=>{
+    if(obj.userData && obj.userData.sway){
+      const s = Math.sin(t*0.8 + obj.userData.phase) * 0.16 * obj.userData.swayAmt
+              + Math.sin(t*1.9 + obj.userData.phase*1.6) * 0.05 * obj.userData.swayAmt;
+      obj.quaternion.copy(obj.userData.baseQuat);
+      obj.rotateZ(s);
+    }
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>

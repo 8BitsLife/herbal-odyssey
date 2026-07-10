@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>The Living Garden — Virtual Herbal Garden</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Hanken+Grotesk:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --gold:#d8a13a; --gold-bright:#eab94f; --ivory:#f0eadd;
+    --ivory-dim:#c3c0b2; --panel:rgba(9,16,12,0.72); --line:rgba(216,161,58,0.28);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#8fc0e8;
+    font-family:'Hanken Grotesk',system-ui,sans-serif;color:var(--ivory);-webkit-tap-highlight-color:transparent;}
+  canvas#scene{position:fixed;inset:0;display:block;outline:none;}
+  #vignette{position:fixed;inset:0;pointer-events:none;z-index:5;
+    background:radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(20,30,15,0.28) 100%);}
+
+  /* loading */
+  #loading{position:fixed;inset:0;z-index:50;background:#0c1a12;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;transition:opacity .7s ease;}
+  #loading .eyebrow{font-family:'IBM Plex Mono',monospace;letter-spacing:.28em;text-transform:uppercase;
+    font-size:11px;color:var(--gold);margin-bottom:16px;}
+  #loading h1{font-family:'Fraunces',serif;font-style:italic;font-weight:500;font-size:clamp(38px,7vw,64px);margin:0 0 24px;}
+  #loadbar-track{width:min(320px,70vw);height:2px;background:rgba(240,234,221,0.18);position:relative;border-radius:2px;overflow:hidden;}
+  #loadbar-fill{position:absolute;left:0;top:0;height:100%;width:0;background:var(--gold-bright);transition:width .3s ease;}
+  #loadtext{margin-top:14px;font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.14em;
+    color:var(--ivory-dim);text-transform:uppercase;}
+
+  /* veils */
+  .veil{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at center, rgba(10,20,12,0.7) 0%, rgba(6,12,7,0.9) 80%);
+    opacity:0;pointer-events:none;transition:opacity .6s ease;}
+  .veil.show{opacity:1;pointer-events:all;}
+  .veil-card{max-width:600px;width:88vw;text-align:center;}
+  .veil .eyebrow{font-family:'IBM Plex Mono',monospace;letter-spacing:.3em;text-transform:uppercase;
+    font-size:10px;color:var(--gold);margin-bottom:14px;}
+  .veil h1{font-family:'Fraunces',serif;font-style:italic;font-weight:500;font-size:clamp(38px,8vw,60px);margin:0 0 8px;}
+  .veil .sub{font-family:'Fraunces',serif;font-size:18px;color:var(--ivory-dim);margin:0 0 26px;}
+  .rules{display:flex;justify-content:center;gap:22px;flex-wrap:wrap;margin:0 0 28px;padding:0;list-style:none;
+    font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--ivory-dim);}
+  .rules li{display:flex;flex-direction:column;align-items:center;gap:6px;}
+  .rules b{color:var(--gold-bright);font-size:13px;}
+  .rules-touch{display:none;}
+  .enter-btn{font-family:'IBM Plex Mono',monospace;letter-spacing:.18em;text-transform:uppercase;font-size:12px;
+    background:var(--gold);border:1px solid var(--gold);color:#17130a;padding:15px 34px;cursor:pointer;border-radius:8px;
+    transition:all .25s ease;font-weight:500;}
+  .enter-btn:hover{background:var(--gold-bright);}
+  .veil-note{margin-top:16px;font-size:12px;color:rgba(240,234,221,0.4);}
+  .veil-exit{display:inline-block;margin-top:18px;font-family:'IBM Plex Mono',monospace;font-size:10px;
+    letter-spacing:.16em;text-transform:uppercase;color:rgba(240,234,221,0.5);text-decoration:none;}
+  .veil-exit:hover{color:var(--gold-bright);}
+
+  /* exit button */
+  #exitBtn{position:fixed;top:22px;left:24px;z-index:60;display:inline-flex;align-items:center;gap:8px;
+    text-decoration:none;line-height:1;font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--ivory);background:var(--panel);border:1px solid var(--line);
+    padding:10px 15px;border-radius:22px;cursor:pointer;backdrop-filter:blur(4px);transition:all .25s ease;}
+  #exitBtn:hover{color:var(--gold-bright);border-color:var(--gold);}
+  #exitBtn svg{width:13px;height:13px;}
+
+  /* hud */
+  #hud{position:fixed;inset:0;z-index:20;pointer-events:none;opacity:0;transition:opacity .8s ease;}
+  #hud.show{opacity:1;}
+  #brand{position:fixed;top:74px;left:28px;font-family:'IBM Plex Mono',monospace;font-size:11px;
+    letter-spacing:.2em;color:var(--ivory);text-transform:uppercase;display:flex;align-items:center;gap:8px;
+    text-shadow:0 1px 4px rgba(0,0,0,.5);}
+  #brand b{color:var(--gold-bright);}
+  #minimap{position:fixed;top:22px;right:24px;border:1px solid var(--line);background:rgba(9,16,12,0.5);
+    border-radius:12px;backdrop-filter:blur(3px);}
+  #crosshair{position:fixed;top:50%;left:50%;width:6px;height:6px;border-radius:50%;background:rgba(240,234,221,0.6);
+    transform:translate(-50%,-50%);transition:all .25s ease;box-shadow:0 0 0 1px rgba(0,0,0,.3);}
+  #crosshair.focus{background:var(--gold-bright);transform:translate(-50%,-50%) scale(2);box-shadow:0 0 12px 2px rgba(234,185,79,.5);}
+
+  #infocard{position:fixed;left:28px;bottom:30px;max-width:360px;border-left:2px solid var(--gold);
+    padding:2px 0 2px 16px;opacity:0;transform:translateY(8px);transition:all .4s ease;
+    text-shadow:0 1px 6px rgba(0,0,0,.6);}
+  #infocard.show{opacity:1;transform:translateY(0);}
+  #infocard .titlerow{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;}
+  #infocard h2{font-family:'Fraunces',serif;font-style:italic;font-weight:500;font-size:26px;margin:0;}
+  .cat-pill{font-family:'IBM Plex Mono',monospace;font-size:9px;letter-spacing:.08em;text-transform:uppercase;
+    padding:3px 8px;border-radius:20px;border:1px solid currentColor;}
+  #infocard .skt{font-family:'Fraunces',serif;font-style:italic;font-size:14px;color:var(--ivory-dim);margin:4px 0 8px;}
+  #ic-hint{font-family:'IBM Plex Mono',monospace;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);}
+
+  #hint{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);font-family:'IBM Plex Mono',monospace;
+    font-size:10px;letter-spacing:.16em;color:rgba(240,234,221,0.6);text-transform:uppercase;text-shadow:0 1px 4px rgba(0,0,0,.6);}
+
+  #dock{position:fixed;bottom:24px;right:24px;display:flex;gap:8px;pointer-events:all;}
+  .dock-btn{display:flex;flex-direction:column;align-items:center;gap:5px;width:60px;font-family:'IBM Plex Mono',monospace;
+    font-size:8.5px;letter-spacing:.06em;text-transform:uppercase;background:var(--panel);border:1px solid var(--line);
+    color:var(--ivory);padding:10px 4px 8px;cursor:pointer;transition:all .25s ease;backdrop-filter:blur(3px);border-radius:10px;}
+  .dock-btn svg{width:16px;height:16px;}
+  .dock-btn:hover{border-color:var(--gold);color:var(--gold-bright);}
+
+  /* field guide */
+  #fieldguide{position:fixed;top:16px;bottom:16px;right:16px;width:min(320px,86vw);z-index:33;background:var(--panel);
+    border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px);display:flex;flex-direction:column;
+    transform:translateX(120%);transition:transform .45s ease;pointer-events:all;overflow:hidden;}
+  #fieldguide.show{transform:translateX(0);}
+  .panel-head{display:flex;align-items:flex-start;justify-content:space-between;padding:18px 18px 14px;border-bottom:1px solid var(--line);}
+  .panel-eyebrow{font-family:'Fraunces',serif;font-style:italic;font-size:22px;}
+  .panel-count{font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:var(--gold);letter-spacing:.1em;margin-top:4px;text-transform:uppercase;}
+  .icon-btn{background:none;border:none;color:var(--ivory-dim);cursor:pointer;font-size:16px;padding:2px 6px;}
+  .icon-btn:hover{color:var(--gold-bright);}
+  .fg-list{flex:1;overflow-y:auto;padding:8px 10px 16px;}
+  .fg-row{display:flex;align-items:center;gap:12px;width:100%;background:none;border:none;border-radius:10px;
+    padding:11px 8px;cursor:pointer;text-align:left;transition:background .2s ease;color:inherit;}
+  .fg-row:hover{background:rgba(255,255,255,0.06);}
+  .fg-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;}
+  .fg-text{display:flex;flex-direction:column;}
+  .fg-title{font-family:'Fraunces',serif;font-style:italic;font-size:17px;}
+  .fg-skt{font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--ivory-dim);}
+
+  /* touch */
+  #joywrap{position:fixed;left:24px;bottom:24px;width:120px;height:120px;z-index:25;display:none;pointer-events:all;}
+  #joybase{position:absolute;inset:0;border-radius:50%;border:1px solid var(--line);background:rgba(9,16,12,0.4);}
+  #joyknob{position:absolute;width:46px;height:46px;border-radius:50%;background:rgba(216,161,58,0.2);border:1px solid var(--gold);
+    left:50%;top:50%;transform:translate(-50%,-50%);}
+  #lookzone{position:fixed;inset:0;z-index:24;display:none;pointer-events:all;}
+  @media (pointer:coarse){ #joywrap{display:block;} #lookzone{display:block;} .rules{display:none;} .rules-touch{display:flex;justify-content:center;gap:20px;flex-wrap:wrap;margin:0 0 26px;padding:0;list-style:none;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--ivory-dim);} .rules-touch b{color:var(--gold-bright);} .rules-touch li{display:flex;flex-direction:column;align-items:center;gap:6px;} #brand{display:none;} }
+  @media (prefers-reduced-motion:reduce){ *{transition-duration:.01ms !important;} }
+</style>
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+<div id="vignette"></div>
+
+<a id="exitBtn" href="/" title="Return to Virtual Herbal Garden">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
+  Leave Garden
+</a>
+
+<div id="loading">
+  <div class="eyebrow">Virtual Herbal Garden · AYUSH Collection</div>
+  <h1>The Living Garden</h1>
+  <div id="loadbar-track"><div id="loadbar-fill"></div></div>
+  <div id="loadtext">growing the garden — 0%</div>
+</div>
+
+<div id="intro" class="veil">
+  <div class="veil-card">
+    <div class="eyebrow">A Garden Grown Around One Tree</div>
+    <h1>The Living Garden</h1>
+    <p class="sub">Walk the beds beneath the great banyan, in the light of day.</p>
+    <ul class="rules">
+      <li><b>Look</b>move mouse</li>
+      <li><b>Walk</b>W A S D</li>
+      <li><b>Run</b>hold Shift</li>
+      <li><b>Field Guide</b>press F</li>
+      <li><b>Open plant</b>click</li>
+      <li><b>Esc</b>release cursor</li>
+    </ul>
+    <ul class="rules-touch">
+      <li><b>Walk</b>left joystick</li>
+      <li><b>Look</b>drag screen</li>
+      <li><b>Guide</b>book icon</li>
+    </ul>
+    <button class="enter-btn" id="enterBtn">Enter the Garden</button>
+    <div class="veil-note">Best explored slowly. Approach a plant to read it.</div>
+  </div>
+</div>
+
+<div id="pause" class="veil">
+  <div class="veil-card">
+    <div class="eyebrow">Cursor Released</div>
+    <h1 style="font-size:40px;">Paused</h1>
+    <button class="enter-btn" id="resumeBtn">Resume Walking</button>
+    <div><a class="veil-exit" href="/">← Leave the garden</a></div>
+  </div>
+</div>
+
+<div id="hud">
+  <div id="brand">THE LIVING GARDEN <b>· AYUSH</b></div>
+  <canvas id="minimap" width="150" height="150"></canvas>
+  <div id="infocard">
+    <div class="titlerow"><h2 id="ic-title">—</h2><span class="cat-pill" id="ic-cat"></span></div>
+    <div class="skt" id="ic-skt"></div>
+    <div id="ic-hint">Click to open specimen →</div>
+  </div>
+  <div id="hint">esc to release cursor</div>
+</div>
+
+<div id="dock">
+  <button class="dock-btn" id="fgBtn" title="Field Guide (F)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>
+    <span>Guide</span>
+  </button>
+</div>
+
+<div id="fieldguide">
+  <div class="panel-head">
+    <div>
+      <div class="panel-eyebrow">Field Guide</div>
+      <div class="panel-count" id="fg-count"></div>
+    </div>
+    <button class="icon-btn" id="fgCloseBtn" aria-label="Close">✕</button>
+  </div>
+  <div class="fg-list" id="fg-list"></div>
+</div>
+
+<div id="crosshair"></div>
+<div id="joywrap"><div id="joybase"></div><div id="joyknob"></div></div>
+<div id="lookzone"></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

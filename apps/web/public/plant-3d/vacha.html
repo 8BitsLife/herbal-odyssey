@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vacha — Sweet Flag</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,400..500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#0a0d07;
+    --brass:#a8c24a;
+    --brass-soft: rgba(178,204,90,0.85);
+    --paper:#efe9db;
+    --paper-dim:#a9a390;
+    --glass: rgba(18,22,14,0.58);
+    --glass-border: rgba(178,204,90,0.25);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--ink);overflow:hidden;font-family:'Manrope',sans-serif;}
+  #scene{position:fixed;inset:0;cursor:grab;touch-action:none;}
+  #scene.dragging{cursor:grabbing;}
+  canvas{display:block;outline:none;}
+
+  #hud-top{
+    position:fixed; top:26px; left:28px; color:var(--paper);
+    user-select:none; pointer-events:none;
+  }
+  .eyebrow{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--brass-soft); margin-bottom:6px; font-weight:600;
+  }
+  h1.title{
+    font-family:'Fraunces', serif; font-weight:500; font-style:italic;
+    font-size:34px; margin:0; color:var(--paper); letter-spacing:.01em;
+  }
+  .sub{
+    font-size:12px; color:var(--paper-dim); margin-top:4px; max-width:250px; line-height:1.5;
+  }
+
+  #hint{
+    position:fixed; bottom:92px; left:50%; transform:translateX(-50%);
+    font-size:12px; color:var(--paper-dim); letter-spacing:.03em;
+    opacity:1; transition:opacity .7s ease; pointer-events:none; user-select:none;
+    text-align:center; white-space:nowrap;
+  }
+  #hint.hidden{opacity:0;}
+
+  #dock{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:6px;
+    background:var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-radius:999px; padding:6px; box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    max-width:92vw; overflow-x:auto;
+  }
+  .divider{width:1px; height:20px; background:var(--glass-border); margin:0 2px; flex:0 0 auto;}
+  button.ctl{
+    font-family:'Manrope',sans-serif; font-size:12px; font-weight:600;
+    color:var(--paper); background:transparent; border:none;
+    padding:9px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;
+    transition:background .2s, color .2s; flex:0 0 auto;
+  }
+  button.ctl:hover{ background:rgba(255,255,255,0.06); }
+  button.ctl.active{ background:var(--brass); color:#1c220b; }
+  .variant-group{ display:flex; background:rgba(0,0,0,0.25); border-radius:999px; padding:2px; flex:0 0 auto;}
+  .variant-group button.ctl{ padding:7px 12px; }
+
+  @media (max-width:560px){
+    h1.title{font-size:26px;}
+    #hud-top{top:18px; left:18px;}
+    .sub{display:none;}
+    #dock{gap:2px;}
+    button.ctl{padding:8px 10px; font-size:11px;}
+  }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div id="hud-top">
+    <div class="eyebrow">वचा · Acorus calamus</div>
+    <h1 class="title">Vacha</h1>
+    <div class="sub">Sweet flag — an erect, iris-like marsh herb whose aromatic rhizome is a mainstay of Ayurvedic medicine.</div>
+  </div>
+
+  <div id="hint">Drag to rotate · Scroll to zoom</div>
+
+  <div id="dock">
+    <button class="ctl" id="btnAuto">Auto-rotate</button>
+    <button class="ctl active" id="btnFlowers">Spadix</button>
+    <div class="divider"></div>
+    <div class="variant-group">
+      <button class="ctl active" id="btnRama">Calamus</button>
+      <button class="ctl" id="btnKrishna">Americanus</button>
+    </div>
+    <div class="divider"></div>
+    <button class="ctl" id="btnDayNight">Night</button>
+    <button class="ctl" id="btnReset">Reset view</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================= SETUP ============================= */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+function skyTexture(top, bottom){
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0,0,0,256);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0,0,8,256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+const NIGHT_SKY = skyTexture('#141c10', '#040503');
+const DAY_SKY   = skyTexture('#c9dfd9', '#e9edc5');
+scene.background = NIGHT_SKY;
+scene.fog = new THREE.Fog(0x05060a, 5, 15);
+
+camera.position.set(2.8, 2.05, 3.75);
+
+/* ============================= LIGHTS ============================= */
+const hemi = new THREE.HemisphereLight(0x8fbf8c, 0x1b1408, 0.68);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffe3a6, 1.35);
+key.position.set(2.6, 4.6, 2.1);
+key.castShadow = true;
+key.shadow.mapSize.set(1024,1024);
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 11;
+key.shadow.camera.left = -2.5; key.shadow.camera.right = 2.5;
+key.shadow.camera.top = 2.8; key.shadow.camera.bottom = -1.2;
+key.shadow.bias = -0.0025;
+key.shadow.radius = 4;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7fa3ff, 0.22);
+rim.position.set(-3, 2.2, -2.4);
+scene.add(rim);
+
+const fill = new THREE.PointLight(0xffb35c, 0.62, 6, 2);
+fill.position.set(-1.1, 0.7, 1.5);
+scene.add(fill);
+
+const NIGHT_KEY_INT = 1.35, DAY_KEY_INT = 1.75;
+const NIGHT_KEY_COL = 0xffe3a6, DAY_KEY_COL = 0xfff6e2;
+const NIGHT_HEMI = [0x8fbf8c, 0x1b1408, 0.68];
+const DAY_HEMI   = [0xb8e0cc, 0x8a7550, 0.95];
+
+/* ============================= TEXTURES ============================= */
+function noiseCanvas(w,h,base,speckle,count,alpha){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = base; ctx.fillRect(0,0,w,h);
+  for(let i=0;i<count;i++){
+    ctx.fillStyle = speckle[Math.floor(Math.random()*speckle.length)];
+    ctx.globalAlpha = alpha*(0.4+Math.random()*0.6);
+    const x=Math.random()*w, y=Math.random()*h, r=1+Math.random()*(w*0.02);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+const soilCanvas = noiseCanvas(256,256,'#1c1409', ['#2c2013','#100b04','#382a18','#140f06'], 900, 0.55);
+const soilTex = new THREE.CanvasTexture(soilCanvas);
+soilTex.wrapS = soilTex.wrapT = THREE.RepeatWrapping; soilTex.repeat.set(3,3);
+
+const potCanvas = noiseCanvas(256,256,'#8a4a2c', ['#a5613b','#733c22','#b3714a','#642f19'], 700, 0.5);
+const potTex = new THREE.CanvasTexture(potCanvas);
+potTex.wrapS = THREE.RepeatWrapping; potTex.wrapT = THREE.ClampToEdgeWrapping; potTex.repeat.set(4,1);
+
+/* ============================= GROUND + POT ============================= */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(3.4, 72),
+  new THREE.MeshStandardMaterial({ color:0x211a10, roughness:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -0.001;
+ground.receiveShadow = true;
+scene.add(ground);
+
+function buildPot(){
+  const pts = [
+    new THREE.Vector2(0.00, 0.00),
+    new THREE.Vector2(0.30, 0.00),
+    new THREE.Vector2(0.34, 0.02),
+    new THREE.Vector2(0.30, 0.10),
+    new THREE.Vector2(0.24, 0.22),
+    new THREE.Vector2(0.235,0.34),
+    new THREE.Vector2(0.27, 0.42),
+    new THREE.Vector2(0.30, 0.44),
+    new THREE.Vector2(0.28, 0.46),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 40);
+  const mat = new THREE.MeshStandardMaterial({ map: potTex, roughness:0.85, metalness:0.02, color:0xffffff });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return mesh;
+}
+const pot = buildPot();
+scene.add(pot);
+
+const soilTop = new THREE.Mesh(
+  new THREE.CircleGeometry(0.255, 40),
+  new THREE.MeshStandardMaterial({ map: soilTex, roughness:0.9 })
+);
+soilTop.rotation.x = -Math.PI/2;
+soilTop.position.y = 0.445;
+soilTop.receiveShadow = true;
+scene.add(soilTop);
+
+// A shallow film of standing marsh water over the wet mud, as vacha is a
+// water-margin plant.
+const waterTop = new THREE.Mesh(
+  new THREE.CircleGeometry(0.252, 40),
+  new THREE.MeshPhysicalMaterial({
+    color: 0x1c3a34, roughness:0.12, metalness:0.05,
+    transparent:true, opacity:0.4, clearcoat:0.8, clearcoatRoughness:0.1,
+  })
+);
+waterTop.rotation.x = -Math.PI/2;
+waterTop.position.y = 0.447;
+scene.add(waterTop);
+
+
+/* ============================= LEAF GEOMETRY ============================= */
+// Erect, flat, iris-like sword blade with a pronounced central keel —
+// stiffer and straighter than a drooping grass, tapering evenly to a
+// fine point.
+function makeLeafShape(len, wid){
+  const shape = new THREE.Shape();
+  const nSeg = 42;
+  const right = [];
+  for(let i=0;i<=nSeg;i++){
+    const t = i/nSeg;
+    const y = t*len;
+    let widthProfile;
+    if(t < 0.07){
+      widthProfile = 0.20 + (t/0.07)*0.80;
+    } else if(t < 0.72){
+      const tt = (t-0.07)/0.65;
+      widthProfile = 1.0 - tt*0.12;
+    } else {
+      const tt = (t-0.72)/0.28;
+      widthProfile = (1.0-0.12) * Math.cos(tt*Math.PI*0.5);
+    }
+    const r = (wid/2) * Math.max(widthProfile, 0.0);
+    right.push(new THREE.Vector2(r, y));
+  }
+  shape.moveTo(0,0);
+  for(const p of right) shape.lineTo(p.x, p.y);
+  for(let i=nSeg;i>=0;i--) shape.lineTo(-right[i].x, right[i].y);
+  shape.lineTo(0,0);
+  return shape;
+}
+
+function makeLeafGeometry(len, wid, thickness){
+  const shape = makeLeafShape(len, wid);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness, bevelEnabled: true, bevelThickness: thickness*0.3,
+    bevelSize: wid*0.02, bevelSegments: 2, steps: 1, curveSegments: 8
+  });
+  geo.translate(0, 0, -thickness/2);
+  const pos = geo.attributes.position;
+  const colors = [];
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const tt = Math.min(1, y/len);
+    // stiff and mostly straight, only a slight droop near the very tip
+    const arch = Math.sin(tt*Math.PI*0.4)*len*0.018 - Math.pow(tt,3)*len*0.06;
+    // pronounced keel/fold down the midrib, iris-style
+    const channel = z>=0 ? -(x*x)/(wid*wid)*wid*0.16 : (x*x)/(wid*wid)*wid*0.05;
+    pos.setZ(i, z + arch + channel);
+    const midribGlow = Math.max(0, 1-Math.abs(x)/(wid*0.12));
+    const speckle = Math.random()<0.03 ? 0.12+Math.random()*0.12 : 0;
+    let shade = 0.78 + Math.random()*0.07 + midribGlow*0.20 + speckle;
+    if(tt < 0.10){
+      const baseBlend = 1 - tt/0.10;
+      colors.push(shade*0.85 + baseBlend*0.22, shade*0.95 + baseBlend*0.18, shade*0.62 + baseBlend*0.14);
+    } else {
+      colors.push(shade*0.82, shade, shade*0.62);
+    }
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const VACHA_LEAF_GEO = makeLeafGeometry(0.98, 0.075, 0.010);
+
+const PALETTES = {
+  calamus:   { leaf: ['#4f8a3e', '#437a33', '#5c9c4b'], spadix: ['#c7c47a','#b9b768','#d3d18e'] },
+  americanus:{ leaf: ['#457c52', '#3a6c46', '#528a60'], spadix: ['#c2c98f','#b3bc7c','#cdd39c'] },
+};
+
+function buildLeafMaterials(variant){
+  return PALETTES[variant].leaf.map(hex => new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(hex),
+    vertexColors: true,
+    roughness: 0.32,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.35,
+    side: THREE.DoubleSide,
+  }));
+}
+
+/* ============================= SPADIX GEOMETRY ============================= */
+// The lateral flower spike: a stubby, densely bumpy cylindrical rod
+// attached partway up a leaf blade, as in real Acorus calamus.
+function makeSpadixGeometry(len, r){
+  const geo = new THREE.CylinderGeometry(r, r*1.05, len, 10, 18, true);
+  const pos = geo.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const ang = Math.atan2(z, x);
+    const rows = 14;
+    const rowY = Math.round(((y/len)+0.5) * rows);
+    const bump = 0.16 + 0.10*Math.sin(ang*7 + rowY*1.7);
+    const nlen = Math.sqrt(x*x+z*z) || 1;
+    const scale = 1 + bump*r*3.2;
+    pos.setX(i, (x/nlen)*nlen*scale);
+    pos.setZ(i, (z/nlen)*nlen*scale);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+const SPADIX_GEO = makeSpadixGeometry(0.15, 0.0115);
+
+/* ============================= PLANT BUILDER ============================= */
+const plant = new THREE.Group();
+plant.position.y = 0.445;
+plant.scale.setScalar(1.05);
+scene.add(plant);
+
+let currentVariant = 'calamus';
+let showFlowers = true;
+
+const SHARED_GEOMETRIES = new Set([VACHA_LEAF_GEO, SPADIX_GEO]);
+function disposeGroup(group){
+  group.traverse(obj=>{
+    if(obj.isMesh){
+      if(Array.isArray(obj.material)){ obj.material.forEach(m=>{ if(m.dispose) m.dispose(); }); }
+      else if(obj.material && obj.material.dispose){ obj.material.dispose(); }
+      if(obj.geometry && !SHARED_GEOMETRIES.has(obj.geometry) && obj.geometry.dispose){
+        obj.geometry.dispose();
+      }
+    }
+  });
+  while(group.children.length) group.remove(group.children[0]);
+}
+
+function buildClump(leafMats, spadixMats, group){
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  let gi = 0;
+  const leafLen = 0.98;
+  const tiers = [
+    { count: 9, sizeMin:0.95, sizeMax:1.16, tiltMin:10, tiltMax:22, baseR:0.020 },
+    { count: 8, sizeMin:0.80, sizeMax:1.0,  tiltMin:18, tiltMax:30, baseR:0.014 },
+    { count: 6, sizeMin:0.60, sizeMax:0.82, tiltMin:26, tiltMax:38, baseR:0.008 },
+  ];
+  let spadixCount = 0;
+  const maxSpadix = 7;
+  tiers.forEach((tier, tierIdx)=>{
+    for(let k=0;k<tier.count;k++){
+      const ang = gi*golden + Math.random()*0.3;
+      gi++;
+      const tiltDeg = tier.tiltMin + Math.random()*(tier.tiltMax-tier.tiltMin);
+      const tilt = tiltDeg*Math.PI/180;
+      const size = tier.sizeMin + Math.random()*(tier.sizeMax-tier.sizeMin);
+      const dir = new THREE.Vector3(Math.sin(tilt)*Math.cos(ang), Math.cos(tilt), Math.sin(tilt)*Math.sin(ang)).normalize();
+      const basePos = new THREE.Vector3(Math.cos(ang)*tier.baseR, 0.01, Math.sin(ang)*tier.baseR);
+      const mat = leafMats[Math.floor(Math.random()*leafMats.length)];
+      const mesh = new THREE.Mesh(VACHA_LEAF_GEO, mat);
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+      const yRot = (Math.random()-0.5)*0.3;
+      mesh.quaternion.copy(quat);
+      mesh.rotateY(yRot);
+      mesh.scale.setScalar(size);
+      mesh.position.copy(basePos);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.userData.sway = true;
+      mesh.userData.phase = Math.random()*Math.PI*2;
+      mesh.userData.swayAmt = 0.16 + Math.random()*0.14; // stiff, iris-like — sways little
+      mesh.userData.baseQuat = mesh.quaternion.clone();
+      group.add(mesh);
+
+      // Attach a spadix to some of the taller inner-tier leaves, roughly
+      // midway up, held close against the blade.
+      if(showFlowers && tierIdx < 2 && spadixCount < maxSpadix && Math.random() < 0.55){
+        spadixCount++;
+        const heightFrac = 0.38 + Math.random()*0.16;
+        const worldLen = leafLen*size;
+        const lateral = new THREE.Vector3(1,0,0).applyQuaternion(mesh.quaternion).multiplyScalar(0.014*size);
+        const spPos = basePos.clone()
+          .add(dir.clone().multiplyScalar(worldLen*heightFrac))
+          .add(lateral);
+        const spMat = spadixMats[Math.floor(Math.random()*spadixMats.length)];
+        const spadix = new THREE.Mesh(SPADIX_GEO, spMat);
+        spadix.quaternion.copy(mesh.quaternion);
+        spadix.position.copy(spPos);
+        spadix.scale.set(size*0.85, size*0.85, size*0.85);
+        spadix.castShadow = true;
+        spadix.userData.sway = true;
+        spadix.userData.phase = mesh.userData.phase;
+        spadix.userData.swayAmt = mesh.userData.swayAmt;
+        spadix.userData.baseQuat = spadix.quaternion.clone();
+        group.add(spadix);
+      }
+    }
+  });
+}
+
+function growPlant(variant){
+  disposeGroup(plant);
+  currentVariant = variant;
+  const palette = PALETTES[variant];
+  const leafMats = buildLeafMaterials(variant);
+  const spadixMats = palette.spadix.map(hex => new THREE.MeshStandardMaterial({ color: new THREE.Color(hex), roughness:0.6 }));
+  buildClump(leafMats, spadixMats, plant);
+}
+growPlant('calamus');
+
+
+/* ============================= CAMERA ORBIT ============================= */
+let radius = 4.0, theta = 0.55, phi = 1.18;
+const target = new THREE.Vector3(0, 0.80, 0);
+let isDragging = false, lastX = 0, lastY = 0;
+let velTheta = 0, velPhi = 0;
+let autoRotate = false;
+
+function updateCamera(){
+  phi = Math.min(Math.max(phi, 0.32), 1.48);
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+function hideHint(){ document.getElementById('hint').classList.add('hidden'); }
+
+container.addEventListener('pointerdown', e=>{
+  isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  container.classList.add('dragging'); hideHint();
+});
+window.addEventListener('pointerup', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointercancel', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velTheta = -dx*0.0055; velPhi = -dy*0.0055;
+  theta += velTheta; phi += velPhi;
+  updateCamera();
+});
+container.addEventListener('wheel', e=>{
+  e.preventDefault();
+  radius += e.deltaY*0.0026;
+  radius = Math.min(Math.max(radius, 1.8), 8.0);
+  updateCamera();
+}, { passive:false });
+
+/* ============================= UI ============================= */
+const btnAuto = document.getElementById('btnAuto');
+const btnFlowers = document.getElementById('btnFlowers');
+const btnRama = document.getElementById('btnRama');
+const btnKrishna = document.getElementById('btnKrishna');
+const btnDayNight = document.getElementById('btnDayNight');
+const btnReset = document.getElementById('btnReset');
+
+btnAuto.onclick = ()=>{ autoRotate = !autoRotate; btnAuto.classList.toggle('active', autoRotate); };
+btnFlowers.onclick = ()=>{ showFlowers = !showFlowers; btnFlowers.classList.toggle('active', showFlowers); growPlant(currentVariant); };
+btnRama.onclick = ()=>{ if(currentVariant==='calamus') return; growPlant('calamus'); btnRama.classList.add('active'); btnKrishna.classList.remove('active'); };
+btnKrishna.onclick = ()=>{ if(currentVariant==='americanus') return; growPlant('americanus'); btnKrishna.classList.add('active'); btnRama.classList.remove('active'); };
+
+let isNight = true;
+btnDayNight.onclick = ()=>{
+  isNight = !isNight;
+  scene.background = isNight ? NIGHT_SKY : DAY_SKY;
+  scene.fog.color = new THREE.Color(isNight ? 0x05060a : 0xdfe7d8);
+  key.intensity = isNight ? NIGHT_KEY_INT : DAY_KEY_INT;
+  key.color = new THREE.Color(isNight ? NIGHT_KEY_COL : DAY_KEY_COL);
+  const h = isNight ? NIGHT_HEMI : DAY_HEMI;
+  hemi.color = new THREE.Color(h[0]); hemi.groundColor = new THREE.Color(h[1]); hemi.intensity = h[2];
+  btnDayNight.textContent = isNight ? 'Night' : 'Day';
+};
+
+btnReset.onclick = ()=>{ theta = 0.55; phi = 1.18; radius = 4.0; velTheta = 0; velPhi = 0; updateCamera(); };
+
+/* ============================= ANIMATE ============================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if(!isDragging){
+    velTheta *= 0.9; velPhi *= 0.9;
+    theta += velTheta; phi += velPhi;
+    if(autoRotate) theta += dt*0.16;
+    updateCamera();
+  }
+
+  plant.rotation.z = Math.sin(t*0.2) * 0.02;
+  plant.rotation.x = Math.sin(t*0.15 + 1.4) * 0.012;
+
+  plant.traverse(obj=>{
+    if(obj.userData && obj.userData.sway){
+      const s = Math.sin(t*0.55 + obj.userData.phase) * 0.10 * obj.userData.swayAmt
+              + Math.sin(t*1.4 + obj.userData.phase*1.6) * 0.04 * obj.userData.swayAmt;
+      obj.quaternion.copy(obj.userData.baseQuat);
+      obj.rotateZ(s);
+    }
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>

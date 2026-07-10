@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Nagarmotha — Cyperus rotundus</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,400..500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#0a0d07;
+    --brass:#c9a15c;
+    --brass-soft: rgba(201,161,92,0.85);
+    --paper:#efe9db;
+    --paper-dim:#a9a390;
+    --glass: rgba(18,22,14,0.58);
+    --glass-border: rgba(201,161,92,0.25);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--ink);overflow:hidden;font-family:'Manrope',sans-serif;}
+  #scene{position:fixed;inset:0;cursor:grab;touch-action:none;}
+  #scene.dragging{cursor:grabbing;}
+  canvas{display:block;outline:none;}
+
+  #hud-top{
+    position:fixed; top:26px; left:28px; color:var(--paper);
+    user-select:none; pointer-events:none;
+  }
+  .eyebrow{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--brass-soft); margin-bottom:6px; font-weight:600;
+  }
+  h1.title{
+    font-family:'Fraunces', serif; font-weight:500; font-style:italic;
+    font-size:34px; margin:0; color:var(--paper); letter-spacing:.01em;
+  }
+  .sub{
+    font-size:12px; color:var(--paper-dim); margin-top:4px; max-width:258px; line-height:1.5;
+  }
+
+  #hint{
+    position:fixed; bottom:92px; left:50%; transform:translateX(-50%);
+    font-size:12px; color:var(--paper-dim); letter-spacing:.03em;
+    opacity:1; transition:opacity .7s ease; pointer-events:none; user-select:none;
+    text-align:center; white-space:nowrap;
+  }
+  #hint.hidden{opacity:0;}
+
+  #dock{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:6px;
+    background:var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-radius:999px; padding:6px; box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    max-width:94vw; overflow-x:auto;
+  }
+  .divider{width:1px; height:20px; background:var(--glass-border); margin:0 2px; flex:0 0 auto;}
+  button.ctl{
+    font-family:'Manrope',sans-serif; font-size:12px; font-weight:600;
+    color:var(--paper); background:transparent; border:none;
+    padding:9px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;
+    transition:background .2s, color .2s; flex:0 0 auto;
+  }
+  button.ctl:hover{ background:rgba(255,255,255,0.06); }
+  button.ctl.active{ background:var(--brass); color:#241a0c; }
+  .variant-group{ display:flex; background:rgba(0,0,0,0.25); border-radius:999px; padding:2px; flex:0 0 auto;}
+  .variant-group button.ctl{ padding:7px 12px; }
+
+  @media (max-width:560px){
+    h1.title{font-size:26px;}
+    #hud-top{top:18px; left:18px;}
+    .sub{display:none;}
+    #dock{gap:2px;}
+    button.ctl{padding:8px 10px; font-size:11px;}
+  }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div id="hud-top">
+    <div class="eyebrow">नागरमोथा · Cyperus rotundus</div>
+    <h1 class="title">Nagarmotha</h1>
+    <div class="sub">A sedge — glossy three-edged culms bearing bronze spikelet umbels above aromatic nut-tubers.</div>
+  </div>
+
+  <div id="hint">Drag to rotate · Scroll to zoom</div>
+
+  <div id="dock">
+    <button class="ctl" id="btnAuto">Auto-rotate</button>
+    <button class="ctl active" id="btnUmbels">Umbels</button>
+    <button class="ctl" id="btnRoots">Tubers</button>
+    <div class="divider"></div>
+    <div class="variant-group">
+      <button class="ctl" id="btnYoung">Young</button>
+      <button class="ctl active" id="btnMature">Mature</button>
+    </div>
+    <div class="divider"></div>
+    <button class="ctl" id="btnDayNight">Night</button>
+    <button class="ctl" id="btnReset">Reset view</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================= SETUP ============================= */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+function skyTexture(top, bottom){
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0,0,0,256);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0,0,8,256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+const NIGHT_SKY = skyTexture('#141c10', '#040503');
+const DAY_SKY   = skyTexture('#c9dfd9', '#efe6c9');
+scene.background = NIGHT_SKY;
+scene.fog = new THREE.Fog(0x05060a, 5.5, 16);
+
+camera.position.set(3.0, 1.8, 3.7);
+
+/* ============================= LIGHTS ============================= */
+const hemi = new THREE.HemisphereLight(0x8fae7c, 0x1b1408, 0.7);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffd9a6, 1.4);
+key.position.set(2.8, 4.8, 2.2);
+key.castShadow = true;
+key.shadow.mapSize.set(1024,1024);
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 12;
+key.shadow.camera.left = -2.8; key.shadow.camera.right = 2.8;
+key.shadow.camera.top = 3.0; key.shadow.camera.bottom = -1.4;
+key.shadow.bias = -0.0025;
+key.shadow.radius = 4;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7fa3ff, 0.24);
+rim.position.set(-3.2, 2.2, -2.4);
+scene.add(rim);
+
+const fill = new THREE.PointLight(0xffb35c, 0.6, 7, 2);
+fill.position.set(-1.2, 0.8, 1.6);
+scene.add(fill);
+
+const NIGHT_KEY_INT = 1.4, DAY_KEY_INT = 1.8;
+const NIGHT_KEY_COL = 0xffd9a6, DAY_KEY_COL = 0xfff6e2;
+const NIGHT_HEMI = [0x8fae7c, 0x1b1408, 0.7];
+const DAY_HEMI   = [0xbfe0d8, 0x8a7550, 0.95];
+
+/* ============================= TEXTURES ============================= */
+function noiseCanvas(w,h,base,speckle,count,alpha){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = base; ctx.fillRect(0,0,w,h);
+  for(let i=0;i<count;i++){
+    ctx.fillStyle = speckle[Math.floor(Math.random()*speckle.length)];
+    ctx.globalAlpha = alpha*(0.4+Math.random()*0.6);
+    const x=Math.random()*w, y=Math.random()*h, r=1+Math.random()*(w*0.02);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+const soilCanvas = noiseCanvas(256,256,'#231409', ['#3a2414','#160c05','#4a3220','#1c1108'], 900, 0.55);
+const soilTex = new THREE.CanvasTexture(soilCanvas);
+soilTex.wrapS = soilTex.wrapT = THREE.RepeatWrapping; soilTex.repeat.set(3,3);
+
+/* ============================= GROUND ============================= */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(3.6, 72),
+  new THREE.MeshStandardMaterial({ color:0x2a2116, roughness:1, transparent:true, opacity:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -0.001;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const soilMound = new THREE.Mesh(
+  new THREE.SphereGeometry(0.40, 28, 14, 0, Math.PI*2, 0, Math.PI/2),
+  new THREE.MeshStandardMaterial({ map: soilTex, roughness:1, transparent:true, opacity:1 })
+);
+soilMound.scale.set(1, 0.18, 1);
+soilMound.receiveShadow = true;
+scene.add(soilMound);
+
+/* ============================= LEAF GEOMETRY (arching keeled sedge blade) ============================= */
+function makeLeafGeometry(length, maxWidth, launchAngle, endAngle){
+  const N = 18;
+  const positions = [], colors = [], indices = [];
+  const step = length / N;
+
+  const centers = [], tangents = [];
+  let p = new THREE.Vector3(0,0,0);
+  for(let i=0;i<=N;i++){
+    const s = i/N;
+    const a = launchAngle + (endAngle - launchAngle) * (s*s*(3-2*s));
+    const T = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+    centers.push(p.clone()); tangents.push(T.clone());
+    p = p.clone().addScaledVector(T, step);
+  }
+
+  const side = new THREE.Vector3(0,0,1);
+  const cols = [-1, 0, 1];
+  for(let i=0;i<=N;i++){
+    const s = i/N;
+    const w = maxWidth * Math.pow(1-s, 0.6) * Math.min(1, s*9);
+    const T = tangents[i];
+    const faceN = new THREE.Vector3().crossVectors(side, T).normalize();
+    const keel = w * 0.30;                       // deep central keel (V-channel sedge leaf)
+    for(const c of cols){
+      const base = centers[i].clone().addScaledVector(side, c * w/2);
+      if(c === 0) base.addScaledVector(faceN, keel);
+      positions.push(base.x, base.y, base.z);
+      const midShade = c === 0 ? 1.08 : 0.96;
+      const rnd = 0.92 + Math.random()*0.16;
+      colors.push(midShade*rnd, midShade*rnd, midShade*rnd);
+    }
+  }
+  const idx = (i,c)=> i*3 + c;
+  for(let i=0;i<N;i++){
+    for(let c=0;c<2;c++){
+      const a=idx(i,c), b=idx(i,c+1), d=idx(i+1,c), e=idx(i+1,c+1);
+      indices.push(a,d,b, b,d,e);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions,3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* ============================= SHARED SMALL GEOMETRY ============================= */
+const spikeletGeo = new THREE.BoxGeometry(1,1,1);          // scaled per instance -> flat spikelet
+const tuberGeo    = new THREE.SphereGeometry(1, 10, 8);    // scaled -> nut tuber
+const unitCyl     = new THREE.CylinderGeometry(1,1,1,6);   // scaled -> rays / stolons
+const SHARED = new Set([spikeletGeo, tuberGeo, unitCyl]);
+
+/* ============================= MATERIALS ============================= */
+const leafMats = ['#2f5e20', '#396f28', '#274d1a', '#438230'].map(hex =>
+  new THREE.MeshPhysicalMaterial({ color:new THREE.Color(hex), vertexColors:true, roughness:0.34,
+    clearcoat:0.5, clearcoatRoughness:0.25, side:THREE.DoubleSide })
+);
+const culmMat    = new THREE.MeshStandardMaterial({ color:0x4f6f2c, roughness:0.5 });
+const rayMat     = new THREE.MeshStandardMaterial({ color:0x6a7d3a, roughness:0.55 });
+const spikeMats  = ['#8a5a34', '#7a4a2a', '#9c6a3e', '#6f3f26'].map(hex =>
+  new THREE.MeshStandardMaterial({ color:new THREE.Color(hex), roughness:0.7, side:THREE.DoubleSide }));
+const tuberMat   = new THREE.MeshStandardMaterial({ color:0x33241a, roughness:0.85 });
+const stolonMat  = new THREE.MeshStandardMaterial({ color:0x5a3f28, roughness:0.8 });
+
+/* ============================= PLANT ============================= */
+const plant = new THREE.Group();
+scene.add(plant);
+
+let currentVariant = 'mature';
+let showUmbels = true;
+let showRoots = false;
+
+function disposeGroup(group){
+  group.traverse(obj=>{
+    if(obj.isMesh){
+      if(Array.isArray(obj.material)){ obj.material.forEach(m=>{ if(m.dispose) m.dispose(); }); }
+      if(obj.geometry && !SHARED.has(obj.geometry) && obj.geometry.dispose){ obj.geometry.dispose(); }
+    }
+  });
+  while(group.children.length) group.remove(group.children[0]);
+}
+
+function bladeAt(pos, azimuth, length, width, launch, endA, matArr){
+  const geo = makeLeafGeometry(length, width, launch, endA);
+  const mesh = new THREE.Mesh(geo, matArr[Math.floor(Math.random()*matArr.length)]);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  const pivot = new THREE.Group();
+  pivot.position.copy(pos);
+  pivot.rotation.y = azimuth;
+  pivot.add(mesh);
+  return pivot;
+}
+
+function addLeaf(azimuth, length, width, launch, endA, group){
+  const pivot = bladeAt(new THREE.Vector3(0,0.02,0), azimuth, length, width, launch, endA, leafMats);
+  pivot.userData.sway = true;
+  pivot.userData.phase = Math.random()*Math.PI*2;
+  pivot.userData.swayAmt = 0.6 + Math.random()*0.9;
+  pivot.userData.baseQuat = pivot.quaternion.clone();
+  group.add(pivot);
+}
+
+function buildSpikeletCluster(parent){
+  // digitate fan of flat bronze spikelets
+  const n = 5 + Math.floor(Math.random()*4);
+  for(let i=0;i<n;i++){
+    const ang = (i/n)*Math.PI*2;
+    const len = 0.05 + Math.random()*0.035;
+    const sp = new THREE.Mesh(spikeletGeo, spikeMats[Math.floor(Math.random()*spikeMats.length)]);
+    sp.scale.set(0.006, 0.0012, len);
+    const dir = new THREE.Vector3(Math.cos(ang)*0.9, -0.25 - Math.random()*0.2, Math.sin(ang)*0.9).normalize();
+    sp.position.copy(dir).multiplyScalar(len*0.5);
+    sp.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), dir);
+    sp.castShadow = true;
+    parent.add(sp);
+  }
+}
+
+function buildInflorescence(azimuth, height, group){
+  const pivot = new THREE.Group();
+  pivot.rotation.y = azimuth;
+  pivot.position.y = 0.02;
+
+  // triangular culm (sedges have edges)
+  const N = 7, step = height/N;
+  let p = new THREE.Vector3(0,0,0);
+  let a = 1.5;
+  const nodes = [];
+  for(let i=0;i<=N;i++){
+    const s = i/N;
+    const T = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+    if(i<N){
+      const r0 = 0.010*(1-s*0.4), r1 = 0.010*(1-(s+1/N)*0.4);
+      const seg = new THREE.CylinderGeometry(Math.max(r1,0.004), Math.max(r0,0.004), step, 3);
+      const m = new THREE.Mesh(seg, culmMat);
+      m.position.copy(p.clone().addScaledVector(T, step/2));
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), T);
+      m.castShadow = true;
+      pivot.add(m);
+    }
+    nodes.push(p.clone());
+    p = p.clone().addScaledVector(T, step);
+    a -= 0.015 + Math.random()*0.02;
+  }
+  const top = nodes[N].clone();
+
+  // involucral bracts: a few long leaf-like blades radiating from the top
+  const bractN = 3 + Math.floor(Math.random()*2);
+  for(let i=0;i<bractN;i++){
+    const bAz = (i/bractN)*Math.PI*2 + Math.random()*0.6;
+    const bract = bladeAt(top.clone(), bAz, 0.34 + Math.random()*0.22, 0.016, 0.35, -0.45, leafMats);
+    pivot.add(bract);
+  }
+
+  // rays of unequal length, each tipped with a spikelet cluster
+  const rayN = 6 + Math.floor(Math.random()*3);
+  for(let i=0;i<rayN;i++){
+    const rAz = (i/rayN)*Math.PI*2 + Math.random()*0.5;
+    const rLen = 0.10 + Math.random()*0.26;
+    const outDir = new THREE.Vector3(Math.cos(rAz), 0.35 + Math.random()*0.25, Math.sin(rAz)).normalize();
+    const ray = new THREE.Mesh(unitCyl, rayMat);
+    ray.scale.set(0.0035, rLen, 0.0035);
+    ray.position.copy(top).addScaledVector(outDir, rLen*0.5);
+    ray.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), outDir);
+    ray.castShadow = true;
+    pivot.add(ray);
+
+    const cluster = new THREE.Group();
+    cluster.position.copy(top).addScaledVector(outDir, rLen);
+    buildSpikeletCluster(cluster);
+    pivot.add(cluster);
+  }
+
+  pivot.userData.sway = true;
+  pivot.userData.phase = Math.random()*Math.PI*2;
+  pivot.userData.swayAmt = 0.55 + Math.random()*0.4;
+  pivot.userData.baseQuat = pivot.quaternion.clone();
+  group.add(pivot);
+}
+
+function buildTuberChain(startAng, group){
+  // stolon runs out & down from base, threading through a chain of nut-tubers
+  let pos = new THREE.Vector3(Math.cos(startAng)*0.04, -0.03, Math.sin(startAng)*0.04);
+  let dir = new THREE.Vector3(Math.cos(startAng)*0.7, -0.5 - Math.random()*0.3, Math.sin(startAng)*0.7).normalize();
+  const links = 2 + Math.floor(Math.random()*3);
+  for(let k=0;k<links;k++){
+    const runLen = 0.10 + Math.random()*0.12;
+    const next = pos.clone().addScaledVector(dir, runLen);
+    // stolon segment
+    const stolon = new THREE.Mesh(unitCyl, stolonMat);
+    stolon.scale.set(0.004, runLen, 0.004);
+    stolon.position.copy(pos).addScaledVector(dir, runLen*0.5);
+    stolon.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+    group.add(stolon);
+    // tuber at the node
+    const tuber = new THREE.Mesh(tuberGeo, tuberMat);
+    const tl = 0.05 + Math.random()*0.035;
+    tuber.scale.set(0.032 + Math.random()*0.012, tl, 0.032 + Math.random()*0.012);
+    tuber.position.copy(next);
+    tuber.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+    tuber.rotation.z += (Math.random()-0.5)*0.5;
+    tuber.castShadow = true;
+    group.add(tuber);
+    pos = next;
+    dir = new THREE.Vector3(dir.x + (Math.random()-0.5)*0.6, -0.4 - Math.random()*0.3, dir.z + (Math.random()-0.5)*0.6).normalize();
+  }
+}
+
+function growPlant(variant){
+  disposeGroup(plant);
+  currentVariant = variant;
+  const mature = variant === 'mature';
+
+  const leafCount = mature ? 34 : 20;
+  for(let i=0;i<leafCount;i++){
+    const azimuth = (i/leafCount)*Math.PI*2 + (Math.random()-0.5)*0.5;
+    const ring = Math.random();
+    const launch = 1.45 - ring*0.6;                       // very upright -> gently arching
+    const endA = 0.15 - ring*0.6 - Math.random()*0.15;
+    const length = (mature ? 1.25 : 0.9) * (0.8 + Math.random()*0.45);
+    const width = (mature ? 0.05 : 0.042) * (0.85 + Math.random()*0.3); // narrow grassy blades
+    addLeaf(azimuth, length, width, launch, endA, plant);
+  }
+
+  if(showUmbels){
+    const culms = mature ? 5 : 2;
+    for(let i=0;i<culms;i++){
+      const az = (i/culms)*Math.PI*2 + Math.random()*0.8;
+      buildInflorescence(az, (mature ? 1.55 : 1.15) * (0.9+Math.random()*0.2), plant);
+    }
+  }
+
+  if(showRoots){
+    const chains = mature ? 7 : 5;
+    for(let i=0;i<chains;i++){
+      buildTuberChain((i/chains)*Math.PI*2 + Math.random()*0.6, plant);
+    }
+  }
+  ground.material.opacity = showRoots ? 0.14 : 1.0;
+  soilMound.material.opacity = showRoots ? 0.2 : 1.0;
+}
+growPlant('mature');
+
+/* ============================= CAMERA ORBIT ============================= */
+let radius = 4.6, theta = 0.55, phi = 1.16;
+const target = new THREE.Vector3(0, 0.55, 0);
+let isDragging = false, lastX = 0, lastY = 0;
+let velTheta = 0, velPhi = 0;
+let autoRotate = false;
+
+function updateCamera(){
+  phi = Math.min(Math.max(phi, 0.28), 1.5);
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+function hideHint(){ document.getElementById('hint').classList.add('hidden'); }
+
+container.addEventListener('pointerdown', e=>{
+  isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  container.classList.add('dragging'); hideHint();
+});
+window.addEventListener('pointerup', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointercancel', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velTheta = -dx*0.0055; velPhi = -dy*0.0055;
+  theta += velTheta; phi += velPhi;
+  updateCamera();
+});
+container.addEventListener('wheel', e=>{
+  e.preventDefault();
+  radius += e.deltaY*0.0026;
+  radius = Math.min(Math.max(radius, 2.3), 8.6);
+  updateCamera();
+}, { passive:false });
+
+/* ============================= UI ============================= */
+const btnAuto = document.getElementById('btnAuto');
+const btnUmbels = document.getElementById('btnUmbels');
+const btnRoots = document.getElementById('btnRoots');
+const btnYoung = document.getElementById('btnYoung');
+const btnMature = document.getElementById('btnMature');
+const btnDayNight = document.getElementById('btnDayNight');
+const btnReset = document.getElementById('btnReset');
+
+btnAuto.onclick = ()=>{ autoRotate = !autoRotate; btnAuto.classList.toggle('active', autoRotate); };
+btnUmbels.onclick = ()=>{ showUmbels = !showUmbels; btnUmbels.classList.toggle('active', showUmbels); growPlant(currentVariant); };
+btnRoots.onclick = ()=>{ showRoots = !showRoots; btnRoots.classList.toggle('active', showRoots); growPlant(currentVariant); };
+btnYoung.onclick = ()=>{ if(currentVariant==='young') return; growPlant('young'); btnYoung.classList.add('active'); btnMature.classList.remove('active'); };
+btnMature.onclick = ()=>{ if(currentVariant==='mature') return; growPlant('mature'); btnMature.classList.add('active'); btnYoung.classList.remove('active'); };
+
+let isNight = true;
+btnDayNight.onclick = ()=>{
+  isNight = !isNight;
+  scene.background = isNight ? NIGHT_SKY : DAY_SKY;
+  scene.fog.color = new THREE.Color(isNight ? 0x05060a : 0xdfe7d8);
+  key.intensity = isNight ? NIGHT_KEY_INT : DAY_KEY_INT;
+  key.color = new THREE.Color(isNight ? NIGHT_KEY_COL : DAY_KEY_COL);
+  const h = isNight ? NIGHT_HEMI : DAY_HEMI;
+  hemi.color = new THREE.Color(h[0]); hemi.groundColor = new THREE.Color(h[1]); hemi.intensity = h[2];
+  btnDayNight.textContent = isNight ? 'Night' : 'Day';
+};
+
+btnReset.onclick = ()=>{ theta = 0.55; phi = 1.16; radius = 4.6; velTheta = 0; velPhi = 0; updateCamera(); };
+
+/* ============================= ANIMATE ============================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if(!isDragging){
+    velTheta *= 0.9; velPhi *= 0.9;
+    theta += velTheta; phi += velPhi;
+    if(autoRotate) theta += dt*0.16;
+    updateCamera();
+  }
+
+  plant.rotation.z = Math.sin(t*0.24) * 0.015;
+  plant.rotation.x = Math.sin(t*0.17 + 1.4) * 0.009;
+
+  plant.traverse(obj=>{
+    if(obj.userData && obj.userData.sway){
+      const s = Math.sin(t*0.64 + obj.userData.phase) * 0.11 * obj.userData.swayAmt
+              + Math.sin(t*1.55 + obj.userData.phase*1.6) * 0.045 * obj.userData.swayAmt;
+      obj.quaternion.copy(obj.userData.baseQuat);
+      obj.rotateZ(s);
+    }
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>

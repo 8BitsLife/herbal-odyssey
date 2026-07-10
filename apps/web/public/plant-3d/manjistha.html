@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Manjistha — Rubia cordifolia</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,400..500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root{
+    --ink:#0a0d07;
+    --brass:#c9a15c;
+    --brass-soft: rgba(201,161,92,0.85);
+    --paper:#efe9db;
+    --paper-dim:#a9a390;
+    --glass: rgba(18,22,14,0.58);
+    --glass-border: rgba(201,161,92,0.25);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--ink);overflow:hidden;font-family:'Manrope',sans-serif;}
+  #scene{position:fixed;inset:0;cursor:grab;touch-action:none;}
+  #scene.dragging{cursor:grabbing;}
+  canvas{display:block;outline:none;}
+
+  #hud-top{
+    position:fixed; top:26px; left:28px; color:var(--paper);
+    user-select:none; pointer-events:none;
+  }
+  .eyebrow{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--brass-soft); margin-bottom:6px; font-weight:600;
+  }
+  h1.title{
+    font-family:'Fraunces', serif; font-weight:500; font-style:italic;
+    font-size:34px; margin:0; color:var(--paper); letter-spacing:.01em;
+  }
+  .sub{
+    font-size:12px; color:var(--paper-dim); margin-top:4px; max-width:230px; line-height:1.5;
+  }
+
+  #hint{
+    position:fixed; bottom:92px; left:50%; transform:translateX(-50%);
+    font-size:12px; color:var(--paper-dim); letter-spacing:.03em;
+    opacity:1; transition:opacity .7s ease; pointer-events:none; user-select:none;
+    text-align:center; white-space:nowrap;
+  }
+  #hint.hidden{opacity:0;}
+
+  #dock{
+    position:fixed; bottom:26px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:6px;
+    background:var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-radius:999px; padding:6px; box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    max-width:92vw; overflow-x:auto;
+  }
+  .divider{width:1px; height:20px; background:var(--glass-border); margin:0 2px; flex:0 0 auto;}
+  button.ctl{
+    font-family:'Manrope',sans-serif; font-size:12px; font-weight:600;
+    color:var(--paper); background:transparent; border:none;
+    padding:9px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;
+    transition:background .2s, color .2s; flex:0 0 auto;
+  }
+  button.ctl:hover{ background:rgba(255,255,255,0.06); }
+  button.ctl.active{ background:var(--brass); color:#241a0c; }
+  .variant-group{ display:flex; background:rgba(0,0,0,0.25); border-radius:999px; padding:2px; flex:0 0 auto;}
+  .variant-group button.ctl{ padding:7px 12px; }
+
+  @media (max-width:560px){
+    h1.title{font-size:26px;}
+    #hud-top{top:18px; left:18px;}
+    .sub{display:none;}
+    #dock{gap:2px;}
+    button.ctl{padding:8px 10px; font-size:11px;}
+  }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div id="hud-top">
+    <div class="eyebrow">मंजिष्ठा · Rubia cordifolia</div>
+    <h1 class="title">Manjistha</h1>
+    <div class="sub">A woody climber on a garden stake — palmate leaflets and small branching clusters of green buds.</div>
+  </div>
+
+  <div id="hint">Drag to rotate · Scroll to zoom</div>
+
+  <div id="dock">
+    <button class="ctl" id="btnAuto">Auto-rotate</button>
+    <button class="ctl active" id="btnFlowers">Buds</button>
+    <div class="divider"></div>
+    <div class="variant-group">
+      <button class="ctl active" id="btnRama">Manjistha</button>
+      <button class="ctl" id="btnKrishna">Manjith</button>
+    </div>
+    <div class="divider"></div>
+    <button class="ctl" id="btnDayNight">Night</button>
+    <button class="ctl" id="btnReset">Reset view</button>
+  </div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================= SETUP ============================= */
+const container = document.getElementById('scene');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+function skyTexture(top, bottom){
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0,0,0,256);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0,0,8,256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+const NIGHT_SKY = skyTexture('#141c10', '#040503');
+const DAY_SKY   = skyTexture('#c9dfd9', '#efe6c9');
+scene.background = NIGHT_SKY;
+scene.fog = new THREE.Fog(0x05060a, 5, 15);
+
+camera.position.set(2.8, 2.05, 3.75);
+
+/* ============================= LIGHTS ============================= */
+const hemi = new THREE.HemisphereLight(0x8fae7c, 0x1b1408, 0.68);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffd9a6, 1.35);
+key.position.set(2.6, 4.6, 2.1);
+key.castShadow = true;
+key.shadow.mapSize.set(1024,1024);
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 11;
+key.shadow.camera.left = -2.5; key.shadow.camera.right = 2.5;
+key.shadow.camera.top = 2.8; key.shadow.camera.bottom = -1.2;
+key.shadow.bias = -0.0025;
+key.shadow.radius = 4;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7fa3ff, 0.22);
+rim.position.set(-3, 2.2, -2.4);
+scene.add(rim);
+
+const fill = new THREE.PointLight(0xffb35c, 0.62, 6, 2);
+fill.position.set(-1.1, 0.7, 1.5);
+scene.add(fill);
+
+const NIGHT_KEY_INT = 1.35, DAY_KEY_INT = 1.75;
+const NIGHT_KEY_COL = 0xffd9a6, DAY_KEY_COL = 0xfff6e2;
+const NIGHT_HEMI = [0x8fae7c, 0x1b1408, 0.68];
+const DAY_HEMI   = [0xbfe0d8, 0x8a7550, 0.95];
+
+/* ============================= TEXTURES ============================= */
+function noiseCanvas(w,h,base,speckle,count,alpha){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = base; ctx.fillRect(0,0,w,h);
+  for(let i=0;i<count;i++){
+    ctx.fillStyle = speckle[Math.floor(Math.random()*speckle.length)];
+    ctx.globalAlpha = alpha*(0.4+Math.random()*0.6);
+    const x=Math.random()*w, y=Math.random()*h, r=1+Math.random()*(w*0.02);
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+const soilCanvas = noiseCanvas(256,256,'#231409', ['#3a2414','#160c05','#4a3220','#1c1108'], 900, 0.55);
+const soilTex = new THREE.CanvasTexture(soilCanvas);
+soilTex.wrapS = soilTex.wrapT = THREE.RepeatWrapping; soilTex.repeat.set(3,3);
+
+const potCanvas = noiseCanvas(256,256,'#8a4a2c', ['#a5613b','#733c22','#b3714a','#642f19'], 700, 0.5);
+const potTex = new THREE.CanvasTexture(potCanvas);
+potTex.wrapS = THREE.RepeatWrapping; potTex.wrapT = THREE.ClampToEdgeWrapping; potTex.repeat.set(4,1);
+
+/* ============================= GROUND + POT ============================= */
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(3.4, 72),
+  new THREE.MeshStandardMaterial({ color:0x2a2116, roughness:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -0.001;
+ground.receiveShadow = true;
+scene.add(ground);
+
+function buildPot(){
+  const pts = [
+    new THREE.Vector2(0.00, 0.00),
+    new THREE.Vector2(0.30, 0.00),
+    new THREE.Vector2(0.34, 0.02),
+    new THREE.Vector2(0.30, 0.10),
+    new THREE.Vector2(0.24, 0.22),
+    new THREE.Vector2(0.235,0.34),
+    new THREE.Vector2(0.27, 0.42),
+    new THREE.Vector2(0.30, 0.44),
+    new THREE.Vector2(0.28, 0.46),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 40);
+  const mat = new THREE.MeshStandardMaterial({ map: potTex, roughness:0.85, metalness:0.02, color:0xffffff });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return mesh;
+}
+const pot = buildPot();
+scene.add(pot);
+
+const soilTop = new THREE.Mesh(
+  new THREE.CircleGeometry(0.255, 40),
+  new THREE.MeshStandardMaterial({ map: soilTex, roughness:1 })
+);
+soilTop.rotation.x = -Math.PI/2;
+soilTop.position.y = 0.445;
+soilTop.receiveShadow = true;
+scene.add(soilTop);
+
+/* ============================= SUPPORT STICK ============================= */
+// A thin garden stake supports this young climber.
+const poleCanvas = noiseCanvas(128,512,'#6b5a45', ['#7c6a52','#5a4a38','#8c7a5e','#4a3c2c'], 400, 0.4);
+const poleTex = new THREE.CanvasTexture(poleCanvas);
+poleTex.wrapS = THREE.RepeatWrapping; poleTex.wrapT = THREE.RepeatWrapping; poleTex.repeat.set(2,1);
+const poleMat = new THREE.MeshStandardMaterial({ map: poleTex, roughness:0.92 });
+const poleHeight = 1.5;
+const pole = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.020, 0.028, poleHeight, 10),
+  poleMat
+);
+pole.position.set(0, 0.445 + poleHeight/2 - 0.02, 0);
+pole.castShadow = true; pole.receiveShadow = true;
+scene.add(pole);
+
+/* ============================= LEAF GEOMETRY ============================= */
+function makeLeafShape(len, wid){
+  // Narrow lanceolate leaflet — one finger of a palmate compound leaf.
+  const shape = new THREE.Shape();
+  const nSeg = 18;
+  const right = [];
+  for(let i=0;i<=nSeg;i++){
+    const t = i/nSeg;
+    const y = t*len;
+    const r = (wid/2) * Math.sin(Math.PI*Math.pow(t, 0.62));
+    right.push(new THREE.Vector2(Math.max(r,0), y));
+  }
+  shape.moveTo(0,0);
+  for(const p of right) shape.lineTo(p.x, p.y);
+  for(let i=nSeg;i>=0;i--) shape.lineTo(-right[i].x, right[i].y);
+  shape.lineTo(0,0);
+  return shape;
+}
+
+function makeLeafGeometry(len, wid){
+  const shape = makeLeafShape(len, wid);
+  const geo = new THREE.ShapeGeometry(shape, 6);
+  const pos = geo.attributes.position;
+  const colors = [];
+  for(let i=0;i<pos.count;i++){
+    const x = pos.getX(i), y = pos.getY(i);
+    const along = Math.sin((y/len)*Math.PI*0.5) * len*0.09;
+    const fold = -(x*x)/(wid*wid) * wid*0.055;
+    pos.setZ(i, along + fold);
+    const shade = 0.90 + Math.random()*0.20;
+    colors.push(shade, shade, shade);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const LEAF_TIERS = {
+  small:  makeLeafGeometry(0.055, 0.020),
+  medium: makeLeafGeometry(0.085, 0.030),
+  large:  makeLeafGeometry(0.115, 0.038),
+};
+
+/* ============================= MATERIALS ============================= */
+const PALETTES = {
+  manjistha: {
+    leaf: ['#3d7a3a', '#2f6430', '#245023'],
+    stemWoody: '#5c4630',
+    stemGreen: '#4a6b34',
+  },
+  manjith: {
+    leaf: ['#4a8a44', '#3a7238', '#2c5c2a'],
+    stemWoody: '#664e34',
+    stemGreen: '#567a3e',
+  }
+};
+
+function buildLeafMaterials(variant){
+  return PALETTES[variant].leaf.map(hex => new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(hex),
+    vertexColors: true,
+    roughness: 0.3,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.3,
+    side: THREE.DoubleSide,
+  }));
+}
+function buildStemMaterials(variant){
+  return {
+    woody: new THREE.MeshStandardMaterial({ color: new THREE.Color(PALETTES[variant].stemWoody), roughness:0.8 }),
+    green: new THREE.MeshStandardMaterial({ color: new THREE.Color(PALETTES[variant].stemGreen), roughness:0.48 }),
+  };
+}
+// Small green flower/fruit buds, held in loose branching clusters.
+const budMat = new THREE.MeshStandardMaterial({ color:0xa8bf4e, roughness:0.5 });
+const budMatDark = new THREE.MeshStandardMaterial({ color:0x8fa63e, roughness:0.5 });
+const rachisMat = new THREE.MeshStandardMaterial({ color:0x6b8a4a, roughness:0.55 });
+
+/* ============================= PLANT BUILDER ============================= */
+const plant = new THREE.Group();
+plant.position.y = 0.445;
+plant.scale.setScalar(1.15);
+scene.add(plant);
+
+let currentVariant = 'manjistha';
+let showFlowers = true;
+
+const SHARED_GEOMETRIES = new Set(Object.values(LEAF_TIERS));
+function disposeGroup(group){
+  group.traverse(obj=>{
+    if(obj.isMesh){
+      if(Array.isArray(obj.material)){ obj.material.forEach(m=>{ if(m.dispose) m.dispose(); }); }
+      else if(obj.material && obj.material.dispose){ obj.material.dispose(); }
+      if(obj.geometry && !SHARED_GEOMETRIES.has(obj.geometry) && obj.geometry.dispose){
+        obj.geometry.dispose();
+      }
+    }
+  });
+  while(group.children.length) group.remove(group.children[0]);
+}
+
+function addLeafPair(nodePos, axisA, axisB, sign, tier, droopAngle, twist, leafMats, group){
+  const geo = LEAF_TIERS[tier];
+  const mat = leafMats[Math.floor(Math.random()*leafMats.length)];
+  const leafletAngles = [-0.62, -0.30, 0, 0.30, 0.62]; // 5 fingers fanning from the petiole tip
+  const leafletScale  = [0.62, 0.85, 1.0, 0.85, 0.62];
+  [1,-1].forEach(side=>{
+    const outward = (sign>0 ? axisA : axisB).clone().multiplyScalar(side).normalize();
+    const leafGroup = new THREE.Group();
+    leafGroup.position.copy(nodePos);
+    leafGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), outward);
+    leafGroup.rotateX(droopAngle);
+    leafGroup.rotateY((Math.random()-0.5)*0.4 + twist);
+
+    leafletAngles.forEach((a, idx)=>{
+      const leaflet = new THREE.Mesh(geo, mat);
+      leaflet.rotateZ(a);
+      const s = leafletScale[idx] * (0.9 + Math.random()*0.15);
+      leaflet.scale.set(s, s*(0.94+Math.random()*0.1), s);
+      leafGroup.add(leaflet);
+    });
+
+    leafGroup.userData.sway = true;
+    leafGroup.userData.phase = Math.random()*Math.PI*2;
+    leafGroup.userData.swayAmt = 0.7 + Math.random()*0.8;
+    leafGroup.userData.baseQuat = leafGroup.quaternion.clone();
+    group.add(leafGroup);
+  });
+}
+
+function buildBudCluster(basePos, dir, group){
+  // A loose, branching cyme of small green buds — 1-2 flat-topped clusters on forking stalks.
+  const outward = dir.clone().add(new THREE.Vector3(0,0.4,0)).normalize();
+  const stalkLen = 0.05 + Math.random()*0.03;
+  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.0018,0.0028, stalkLen, 5), rachisMat);
+  stalk.position.copy(basePos).addScaledVector(outward, stalkLen/2);
+  stalk.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), outward);
+  group.add(stalk);
+
+  const forkPoint = basePos.clone().addScaledVector(outward, stalkLen);
+  const branchCount = 2 + Math.floor(Math.random()*2);
+  for(let b=0; b<branchCount; b++){
+    const branchAng = (b/branchCount)*Math.PI*2 + Math.random()*0.6;
+    const branchTilt = 0.35 + Math.random()*0.35;
+    const branchDir = new THREE.Vector3(Math.cos(branchAng)*Math.sin(branchTilt), Math.cos(branchTilt), Math.sin(branchAng)*Math.sin(branchTilt)).normalize();
+    const branchLen = 0.025 + Math.random()*0.015;
+    const twig = new THREE.Mesh(new THREE.CylinderGeometry(0.001,0.0016, branchLen, 4), rachisMat);
+    twig.position.copy(forkPoint).addScaledVector(branchDir, branchLen/2);
+    twig.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), branchDir);
+    group.add(twig);
+
+    const clusterCenter = forkPoint.clone().addScaledVector(branchDir, branchLen);
+    const budCount = 9 + Math.floor(Math.random()*6);
+    for(let u=0; u<budCount; u++){
+      const ua = Math.random()*Math.PI*2;
+      const ur = Math.random()*0.014;
+      const off = new THREE.Vector3(Math.cos(ua)*ur, (Math.random()-0.5)*0.01, Math.sin(ua)*ur);
+      const bud = new THREE.Mesh(new THREE.SphereGeometry(0.0032 + Math.random()*0.0012, 6, 6), Math.random()<0.5?budMat:budMatDark);
+      bud.position.copy(clusterCenter).add(off);
+      group.add(bud);
+    }
+  }
+}
+
+function buildStem(startPos, startDir, segments, segLen0, segTaper, radius0, radiusTaper,
+                    stemMats, woodyCount, leafMats, group, opts){
+  let pos = startPos.clone();
+  let dir = startDir.clone().normalize();
+  let radius = radius0;
+  let segLen = segLen0;
+  let sign = 1;
+  const nodes = [];
+
+  for(let i=0;i<segments;i++){
+    const nextRadius = Math.max(radius*radiusTaper, 0.003);
+    const mat = i < woodyCount ? stemMats.woody : stemMats.green;
+    const cyl = new THREE.CylinderGeometry(nextRadius, radius, segLen, 7);
+    const mesh = new THREE.Mesh(cyl, mat);
+    const mid = pos.clone().addScaledVector(dir, segLen/2);
+    mesh.position.copy(mid);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
+
+    pos.addScaledVector(dir, segLen);
+    radius = nextRadius;
+    segLen *= segTaper;
+
+    let axisA = new THREE.Vector3(1,0,0);
+    if(Math.abs(dir.dot(axisA)) > 0.9) axisA.set(0,0,1);
+    const perp1 = new THREE.Vector3().crossVectors(dir, axisA).normalize();
+    const perp2 = new THREE.Vector3().crossVectors(dir, perp1).normalize();
+
+    const growthT = i/segments;
+    if(i >= opts.leafStart){
+      const tier = growthT < 0.35 ? 'large' : (growthT < 0.7 ? 'medium' : 'small');
+      const droop = -0.35 + growthT*0.95 + (Math.random()-0.5)*0.15;
+      addLeafPair(pos.clone(), perp1, perp2, sign, tier, droop, 0, leafMats, group);
+      sign *= -1;
+
+      if(showFlowers && opts.canFlower && growthT > 0.12 && Math.random() < 0.5){
+        buildBudCluster(pos.clone(), dir.clone(), group);
+      }
+    }
+
+    const turn = new THREE.Vector3(
+      (Math.random()-0.5)*0.30,
+      (Math.random()-0.5)*0.10,
+      (Math.random()-0.5)*0.30
+    );
+    dir.add(turn.multiplyScalar(1)).normalize();
+    dir.y = Math.min(Math.max(dir.y, opts.minY), 0.985);
+    dir.normalize();
+    nodes.push({ pos: pos.clone(), dir: dir.clone() });
+  }
+  return { endPos: pos, endDir: dir, nodes };
+}
+
+function growPlant(variant){
+  disposeGroup(plant);
+  currentVariant = variant;
+  const leafMats = buildLeafMaterials(variant);
+  const stemMats = buildStemMaterials(variant);
+
+  // main stem — hugs the wooden post as a climber, so it stays tight and vertical
+  const mainSegments = 15;
+  const main = buildStem(
+    new THREE.Vector3(0.055,0,0.02), new THREE.Vector3(0.03,1,0.01),
+    mainSegments, 0.052, 0.96, 0.011, 0.87,
+    stemMats, 4, leafMats, plant,
+    { leafStart: 1, minY: 0.82, canFlower: true }
+  );
+
+  // side branches from lower/mid nodes — kept short so the vine reads as climbing, not bushy
+  const branchPoints = [0.20, 0.34, 0.48, 0.62, 0.76];
+  branchPoints.forEach((t, idx)=>{
+    const height = t * (mainSegments*0.052*0.75);
+    const branchOrigin = new THREE.Vector3(0.055, height, 0.02);
+    const ang = (idx/branchPoints.length)*Math.PI*2 + Math.random()*0.6;
+    const outDir = new THREE.Vector3(Math.cos(ang), 0.35 + Math.random()*0.15, Math.sin(ang)).normalize();
+    const branch = buildStem(
+      branchOrigin, outDir,
+      6 + (idx%3), 0.040, 0.90, 0.0055, 0.85,
+      stemMats, 1, leafMats, plant,
+      { leafStart: 1, minY: 0.15, canFlower: true }
+    );
+
+    // a small secondary sub-branch for extra fullness
+    if(branch.nodes.length > 3){
+      const midNode = branch.nodes[Math.floor(branch.nodes.length*0.5)];
+      const subAng = Math.random()*Math.PI*2;
+      const subDir = new THREE.Vector3(
+        midNode.dir.x + Math.cos(subAng)*0.6,
+        midNode.dir.y + 0.25,
+        midNode.dir.z + Math.sin(subAng)*0.6
+      ).normalize();
+      buildStem(
+        midNode.pos, subDir,
+        4, 0.032, 0.9, 0.0035, 0.85,
+        stemMats, 0, leafMats, plant,
+        { leafStart: 0, minY: 0.4, canFlower: false }
+      );
+    }
+  });
+}
+growPlant('manjistha');
+
+/* ============================= CAMERA ORBIT ============================= */
+let radius = 3.6, theta = 0.55, phi = 1.18;
+const target = new THREE.Vector3(0, 0.85, 0);
+let isDragging = false, lastX = 0, lastY = 0;
+let velTheta = 0, velPhi = 0;
+let autoRotate = false;
+
+function updateCamera(){
+  phi = Math.min(Math.max(phi, 0.32), 1.48);
+  camera.position.set(
+    target.x + radius*Math.sin(phi)*Math.sin(theta),
+    target.y + radius*Math.cos(phi),
+    target.z + radius*Math.sin(phi)*Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+function hideHint(){ document.getElementById('hint').classList.add('hidden'); }
+
+container.addEventListener('pointerdown', e=>{
+  isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  container.classList.add('dragging'); hideHint();
+});
+window.addEventListener('pointerup', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointercancel', ()=>{ isDragging = false; container.classList.remove('dragging'); });
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velTheta = -dx*0.0055; velPhi = -dy*0.0055;
+  theta += velTheta; phi += velPhi;
+  updateCamera();
+});
+container.addEventListener('wheel', e=>{
+  e.preventDefault();
+  radius += e.deltaY*0.0026;
+  radius = Math.min(Math.max(radius, 1.6), 6.5);
+  updateCamera();
+}, { passive:false });
+
+/* ============================= UI ============================= */
+const btnAuto = document.getElementById('btnAuto');
+const btnFlowers = document.getElementById('btnFlowers');
+const btnRama = document.getElementById('btnRama');
+const btnKrishna = document.getElementById('btnKrishna');
+const btnDayNight = document.getElementById('btnDayNight');
+const btnReset = document.getElementById('btnReset');
+
+btnAuto.onclick = ()=>{ autoRotate = !autoRotate; btnAuto.classList.toggle('active', autoRotate); };
+btnFlowers.onclick = ()=>{ showFlowers = !showFlowers; btnFlowers.classList.toggle('active', showFlowers); growPlant(currentVariant); };
+btnRama.onclick = ()=>{ if(currentVariant==='manjistha') return; growPlant('manjistha'); btnRama.classList.add('active'); btnKrishna.classList.remove('active'); };
+btnKrishna.onclick = ()=>{ if(currentVariant==='manjith') return; growPlant('manjith'); btnKrishna.classList.add('active'); btnRama.classList.remove('active'); };
+
+let isNight = true;
+btnDayNight.onclick = ()=>{
+  isNight = !isNight;
+  scene.background = isNight ? NIGHT_SKY : DAY_SKY;
+  scene.fog.color = new THREE.Color(isNight ? 0x05060a : 0xdfe7d8);
+  key.intensity = isNight ? NIGHT_KEY_INT : DAY_KEY_INT;
+  key.color = new THREE.Color(isNight ? NIGHT_KEY_COL : DAY_KEY_COL);
+  const h = isNight ? NIGHT_HEMI : DAY_HEMI;
+  hemi.color = new THREE.Color(h[0]); hemi.groundColor = new THREE.Color(h[1]); hemi.intensity = h[2];
+  btnDayNight.textContent = isNight ? 'Night' : 'Day';
+};
+
+btnReset.onclick = ()=>{ theta = 0.55; phi = 1.18; radius = 3.6; velTheta = 0; velPhi = 0; updateCamera(); };
+
+/* ============================= ANIMATE ============================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if(!isDragging){
+    velTheta *= 0.9; velPhi *= 0.9;
+    theta += velTheta; phi += velPhi;
+    if(autoRotate) theta += dt*0.16;
+    updateCamera();
+  }
+
+  plant.rotation.z = Math.sin(t*0.22) * 0.022;
+  plant.rotation.x = Math.sin(t*0.17 + 1.4) * 0.012;
+
+  plant.traverse(obj=>{
+    if(obj.userData && obj.userData.sway){
+      const s = Math.sin(t*0.6 + obj.userData.phase) * 0.11 * obj.userData.swayAmt
+              + Math.sin(t*1.5 + obj.userData.phase*1.6) * 0.045 * obj.userData.swayAmt;
+      obj.quaternion.copy(obj.userData.baseQuat);
+      obj.rotateZ(s);
+    }
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+})();
+</script>
+</body>
+</html>
