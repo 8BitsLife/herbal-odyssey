@@ -1,4 +1,4 @@
-# Virtual Herbal Garden
+# Herbal Odyssey
 
 A digital herbarium for AYUSH — browse 40 medicinal plants across Ayurveda,
 Yoga, Unani, Siddha, and Homeopathy, each with botanical details, photographs,

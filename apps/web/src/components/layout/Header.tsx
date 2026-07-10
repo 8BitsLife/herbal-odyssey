@@ -39,9 +39,9 @@ export function Header() {
   return (
     <header className={scrolled ? "site-header is-scrolled" : "site-header"}>
       <NavLink className="brand" to="/">
-        <img className="brand-logo" src="/logo.png" alt="Virtual Herbal Garden logo" />
+        <img className="brand-logo" src="/logo.png" alt="Herbal Odyssey logo" />
         <span className="brand-name">
-          Virtual <em>Herbal</em> Garden
+          Herbal <em>Odyssey</em>
         </span>
         <span className="brand-tag">Balance · Heal · Thrive</span>
       </NavLink>

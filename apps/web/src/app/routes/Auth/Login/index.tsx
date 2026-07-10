@@ -192,7 +192,7 @@ const asideContent = {
   tag: "Folio · Curator",
   quote:
     "Everything you press into your herbarium stays yours — notes, shelves, and the trail of quests you've walked.",
-  attribution: "— The Virtual Herbal Garden",
+  attribution: "— Herbal Odyssey",
   highlights: [
     { n: "01", text: "Your saved specimens, synced everywhere" },
     { n: "02", text: "Study notes kept beside each plant" },

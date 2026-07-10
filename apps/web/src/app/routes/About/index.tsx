@@ -100,7 +100,7 @@ export function AboutPage() {
           neighbours.
         </h1>
         <p className="af-lead">
-          Virtual Herbal Garden is a digital herbarium for AYUSH — Ayurveda,
+          Herbal Odyssey is a digital herbarium for AYUSH — Ayurveda,
           Yoga, Unani, Siddha, and Homeopathy. Classical texts describe the
           same plant in five different vocabularies; this catalogue lines those
           readings up on one sheet, so a name, a preparation, and a tradition

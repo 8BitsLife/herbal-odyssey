@@ -236,7 +236,7 @@ const asideContent = {
   tag: "Folio · New leaf",
   quote:
     "A herbarium is a personal record of the plants you've met. Start pressing yours — one specimen at a time.",
-  attribution: "— The Virtual Herbal Garden",
+  attribution: "— Herbal Odyssey",
   highlights: [
     { n: "01", text: "Free, and always open to guests too" },
     { n: "02", text: "Save any of 25+ documented specimens" },
