@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
+import { displayName, signOut, useAuth } from "@/store/auth";
 import {
   HomeIcon,
   SearchIcon,
@@ -22,6 +23,7 @@ const links = [
 export function Header() {
   const [scrolled, setScrolled] = useState(false);
   const [progress, setProgress] = useState(0);
+  const { user } = useAuth();
 
   useEffect(() => {
     const onScroll = () => {
@@ -68,14 +70,31 @@ export function Header() {
       </nav>
 
       <div className="header-auth">
-        <NavLink to="/login" className="header-login">
-          <LoginIcon width={16} height={16} />
-          Log in
-        </NavLink>
-        <NavLink to="/signup" className="header-signup">
-          <UserPlusIcon width={16} height={16} />
-          Sign up
-        </NavLink>
+        {user ? (
+          <>
+            <span className="header-user" title={user.email}>
+              <span className="header-user-badge" aria-hidden="true">
+                {displayName(user).charAt(0).toUpperCase()}
+              </span>
+              {displayName(user)}
+            </span>
+            <button type="button" className="header-login" onClick={() => signOut()}>
+              <LoginIcon width={16} height={16} />
+              Sign out
+            </button>
+          </>
+        ) : (
+          <>
+            <NavLink to="/login" className="header-login">
+              <LoginIcon width={16} height={16} />
+              Log in
+            </NavLink>
+            <NavLink to="/signup" className="header-signup">
+              <UserPlusIcon width={16} height={16} />
+              Sign up
+            </NavLink>
+          </>
+        )}
       </div>
 
       {/* golden vine — fills along the capsule as you read down the page */}

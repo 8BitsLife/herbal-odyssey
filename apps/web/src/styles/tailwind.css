@@ -6296,3 +6296,74 @@ h1, h2, h3, p, dd, dt {
     animation: none;
   }
 }
+
+/* =============================================================
+   Real auth — signed-in chip + "Google coming soon" note
+   ============================================================= */
+.header-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 180px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--parchment);
+}
+.header-user-badge {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--turmeric-soft);
+  border: 1px solid var(--line-gold);
+  color: var(--turmeric-lift);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 0.85rem;
+}
+
+/* the sprouting "coming soon" note under the Google button */
+.gsoon {
+  display: block;
+  margin-top: 10px;
+  padding: 9px 13px;
+  border-radius: 10px;
+  border: 1px dashed var(--line-gold);
+  background: var(--turmeric-soft);
+  color: var(--parchment-dim);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  animation: gsoon-sprout 0.35s var(--ease);
+}
+@keyframes gsoon-sprout {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gsoon {
+    animation: none;
+  }
+}
+@media (max-width: 720px) {
+  /* hide only the Log in LINK on phones — the Sign out button stays */
+  a.header-login {
+    display: none;
+  }
+  button.header-login {
+    display: inline-flex;
+  }
+  .header-user {
+    max-width: 90px;
+  }
+}

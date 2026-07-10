@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AuthScaffold } from "@/app/routes/Auth/AuthScaffold";
+import { supabase } from "@/lib/supabase";
 import {
   UserIcon,
   MailIcon,
@@ -35,11 +36,22 @@ export function SignUpPage() {
   const [showPw, setShowPw] = useState(false);
   const [agree, setAgree] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; email?: string; password?: string; agree?: string }>({});
-  const [done, setDone] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [busy, setBusy] = useState(false);
+  // "session" = signed straight in; "confirm" = check-your-inbox flow
+  const [done, setDone] = useState<null | "session" | "confirm">(null);
+  const [gsoon, setGsoon] = useState(false);
+  const gsoonTimer = useRef(0);
 
   const strength = useMemo(() => scorePassword(password), [password]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const showGsoon = () => {
+    setGsoon(true);
+    window.clearTimeout(gsoonTimer.current);
+    gsoonTimer.current = window.setTimeout(() => setGsoon(false), 3800);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const next: typeof errors = {};
     if (name.trim().length < 2) next.name = "Tell us what to call you.";
@@ -47,26 +59,56 @@ export function SignUpPage() {
     if (password.length < 8) next.password = "Use at least 8 characters.";
     if (!agree) next.agree = "Please accept the terms to continue.";
     setErrors(next);
+    setAuthError("");
     if (Object.keys(next).length > 0) return;
 
-    // Mock account creation — front-end only for this prototype.
-    setDone(true);
-    window.setTimeout(() => navigate("/"), 1200);
+    setBusy(true);
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { full_name: name.trim() },
+        emailRedirectTo: window.location.origin + "/login",
+      },
+    });
+    setBusy(false);
+    if (error) {
+      setAuthError(error.message);
+      return;
+    }
+    if (data.session) {
+      setDone("session");
+      window.setTimeout(() => navigate("/"), 1200);
+    } else {
+      // Supabase sent a confirmation email — the account exists once clicked
+      setDone("confirm");
+    }
   };
 
   if (done) {
     return (
       <AuthScaffold
         eyebrow="Account created"
-        title="Your shelf is ready"
-        lead="Setting up your personal herbarium…"
+        title={done === "session" ? "Your shelf is ready" : "One leaf left to press"}
+        lead={
+          done === "session"
+            ? "Setting up your personal herbarium…"
+            : "We've mailed you a confirmation link."
+        }
         aside={asideContent}
       >
         <div className="auth-success">
           <span className="auth-success-ring">
             <CheckIcon width={26} height={26} />
           </span>
-          <p>Welcome, {name.split(" ")[0] || "curator"}. Taking you to the garden.</p>
+          {done === "session" ? (
+            <p>Welcome, {name.split(" ")[0] || "curator"}. Taking you to the garden.</p>
+          ) : (
+            <p>
+              Welcome, {name.split(" ")[0] || "curator"} — check <strong>{email}</strong> and
+              click the confirmation link, then <Link to="/login">sign in</Link>.
+            </p>
+          )}
         </div>
       </AuthScaffold>
     );
@@ -160,8 +202,10 @@ export function SignUpPage() {
         </label>
         {errors.agree && <span className="auth-error auth-error-block">{errors.agree}</span>}
 
-        <button type="submit" className="button auth-submit">
-          <UserPlusIcon width={17} height={17} /> Create account
+        {authError && <span className="auth-error auth-error-block">{authError}</span>}
+
+        <button type="submit" className="button auth-submit" disabled={busy}>
+          <UserPlusIcon width={17} height={17} /> {busy ? "Creating account…" : "Create account"}
         </button>
 
         <div className="auth-divider"><span>or</span></div>
@@ -169,10 +213,16 @@ export function SignUpPage() {
         <button
           type="button"
           className="button-secondary auth-oauth"
-          onClick={() => alert("Social sign-up is coming with real accounts.")}
+          onClick={showGsoon}
+          aria-describedby="gsoon-signup"
         >
           <GoogleIcon /> Sign up with Google
         </button>
+        {gsoon && (
+          <span className="gsoon" id="gsoon-signup" role="status">
+            🌱 Coming your way soon — Google sign-up is still being planted.
+          </span>
+        )}
 
         <p className="auth-switch">
           Already have an account? <Link to="/login">Sign in</Link>
